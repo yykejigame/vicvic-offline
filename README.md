@@ -61,7 +61,7 @@ sudo codesign --force --deep --sign - /Applications/VicVic.app
 要求：macOS、Node.js（`npx @electron/asar`）、Xcode Command Line Tools（`codesign`、`hdiutil`）。
 
 ```bash
-git clone <this-repo> vicvic-offline && cd vicvic-offline
+git clone https://github.com/yykejigame/vicvic-offline.git && cd vicvic-offline
 npm run build                # 默认 arm64
 # 或
 ARCH=x64 npm run build
