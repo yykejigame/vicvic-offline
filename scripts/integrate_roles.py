@@ -175,6 +175,17 @@ def workspace(app):
         button='(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library",onClick:()=>window.VicRoles.open(e.id),children:"角色库 · 造型与版本"}),'
         detail.write_text(swap(s,anchor,button+anchor))
 
+    # Preserve the native project view and legacy cards; add explicit continuation only.
+    for name,marker,old,new in [
+      (detail.name,'window.VicContinue','(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library"', '(0,F.jsx)("button",{type:"button","data-testid":"scope-continue",onClick:()=>window.VicContinue(e.id),children:"继续制作"}),(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library"'),
+      ('InputArea-BuA69N1B.js','window.VicContinue','return (0,q.jsx)(VicLegacyCard,{card:e})','return (0,q.jsxs)("div",{children:[(0,q.jsx)(VicLegacyCard,{card:e}),(0,q.jsx)("button",{type:"button",onClick:()=>window.VicContinue(e.projectId,e.focus?.episode||1),children:"在对话中继续"})]})'),
+      ('attribution-DRj9XdQa.js','...window.VicScope','{dialog:window.VicDialogEnvelope(t)}','{...window.VicScope,dialog:window.VicDialogEnvelope(t)}'),
+      ('attribution-DRj9XdQa.js','window.VicScope||{}),before','{agentId:e,before:t,limit:30}','{agentId:e,...(window.VicScope||{}),before:t,limit:30}'),
+      ('attribution-DRj9XdQa.js','JSON.stringify(window.VicScope','/agent/drama/status`,{method:`POST`,body:`{}`','/agent/drama/status`,{method:`POST`,body:JSON.stringify(window.VicScope||{})')
+    ]:
+        file=assets/name
+        if marker not in file.read_text(): file.write_text(swap(file.read_text(),old,new))
+
 if __name__=='__main__':
     path=Path(sys.argv[1])
     b=path/'offline'/'offline-backend.js' if (path/'offline').is_dir() else path/'offline-backend.js'

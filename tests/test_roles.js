@@ -195,7 +195,12 @@ async function run() {
     assert.equal(D.combos(scenes,'x').length,6);assert.equal(D.combos(scenes,'y').length,3);
     const countBefore=img.length;
     await post('/agent/chat',{agentId:106,message:text});
-    const newSession=backend.ctx.db.data.dramaSessions[106];
+    assert.equal(backend.ctx.db.data.dramaSessions[106].stage,'cover');
+    // A separate draft must be explicitly requested; keep the previous session.
+    await post('/agent/chat',{agentId:106,message:'新建故事：'+text});
+    const data=backend.ctx.db.data;
+    const newSession=data.dramaSessions[data.lastProjectScope.draft];
+    assert.equal(data.dramaSessions[106].stage,'cover');
     assert.equal(newSession.stage,'story');assert.equal(newSession.sourceText.length,text.length);
     await post('/agent/chat',{agentId:106,message:'请重新提取全书人物名单'});
     pid=newSession.projectId;
@@ -222,7 +227,7 @@ async function run() {
         page.setDefaultTimeout(4500);
         const err=[];page.on('pageerror',e=>err.push(e.name));
         await page.route('**/*',route=>route.request().url().startsWith(port+'/')?route.continue():route.abort());
-        pid=seed();await call();
+        pid=seed();await post('/drama/session/switch',{projectId:pid});await call();
         await page.goto(port+'/drama/roles/health');
         await page.setContent('<html><head></head><body><div><footer data-testid="chat-composer"><div><textarea data-testid="chat-input"></textarea></div></footer></div></body></html>');
         await page.evaluate(u=>{window.__vicvicApiBase=u;location.hash='/chat/agent-drama';},port);

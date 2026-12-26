@@ -1,5 +1,32 @@
 (function(){
   'use strict';
+  const windowId=sessionStorage.vicWindow ||= crypto.randomUUID();
+  let pending=false, revision=0;
+  window.VicScope={windowId};
+  window.VicContinue=async(projectId,episode=1)=>{
+    if(pending||!projectId)return;
+    const draft=document.querySelector('textarea[data-testid="chat-input"]');
+    if(draft?.value.trim()&&!confirm('切换项目会关闭未发送的输入，仍要继续？'))return;
+    pending=true;revision++;
+    try{
+      const r=await fetch(window.__vicvicApiBase+'/drama/session/switch',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({windowId,projectId,episode})});
+      const data=await r.json();
+      if(data.obj?.projectId!==projectId)throw Error();
+      location.hash='/chat/agent-drama';
+      location.reload();
+    }catch{pending=false;alert('项目已变化，请刷新后重试。')}
+  };
+  window.VicScopeRevision=()=>revision;
+  window.VicScopeUpdate=state=>{
+    const old=window.VicScope.expectedProjectId;
+    if(old&&old!==state.projectId&&!pending){
+      pending=true;revision++;
+      location.reload();
+      return;
+    }
+    window.VicScope={windowId,expectedProjectId:state.projectId,expectedEpoch:state.epoch};
+  };
   const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n};
   const button=(label,fn)=>{
     const b=el('button',label);b.type='button';b.onclick=fn;
@@ -51,6 +78,7 @@
       });
       root.append(b);
     }
+    root.append(button('在对话中继续《'+card.title+'》',()=>window.VicContinue(card.projectId,card.focus?.episode||1)));
     if(d.kind==='character')root.append(button('编辑与重绘…',()=>window.VicRoles?.open(card.projectId)));
   };
 })();

@@ -363,7 +363,7 @@
   function buildStateFingerprint(s) {
     if (!s || typeof s !== 'object') return '';
     return JSON.stringify({
-      pid: s.projectId,
+      pid: s.projectId,title:s.title,episode:s.episode,
       p: s.prefs,
       o: s.options,
       s: s.stage,
@@ -853,7 +853,7 @@
     const generatingStep = normKey(uiState && uiState.generatingStep);
     const hintInfo = buildHintInfo(uiState, steps, active);
 
-    const curText = generating
+    const curText = uiState?.stage==="review"?"进度待核对":generating
       ? '<span class="vv-pulse-dot"></span><span>生成中 · 第 ' + active + ' / ' + total + ' 步</span>'
       : '第 ' + active + ' / ' + total + ' 步';
 
@@ -867,7 +867,7 @@
         : '';
 
     const html =
-      '<div class="vv-step-top"><span class="vv-ep">第 1 集</span><span class="vv-cur">' + curText + '</span></div>' +
+      '<div class="vv-step-top"><span class="vv-ep">'+esc(uiState?.title||'短剧')+' · 第 '+Number(uiState?.episode||1)+' 集</span><span class="vv-cur">' + curText + '</span></div>' +
       '<div class="vv-step-track">' +
       steps.map(function (s, i) {
         const n = i + 1;
@@ -988,7 +988,7 @@
       const res = await fetch(API() + '/drama/prefs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(prefs),
+        body: JSON.stringify({...prefs,...window.VicScope,projectId:uiState?.projectId,episode:uiState?.episode}),
       });
       const j = await res.json();
       if (j && j.type === 'success' && j.obj) {
@@ -1044,14 +1044,17 @@
     inFlight = true;
     lastFetchAt = now;
     try {
+      const rev=window.VicScopeRevision?.();
       const res = await fetch(API() + '/drama/session/state', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify(window.VicScope||{}),
       });
       const j = await res.json();
       if (j && j.type === 'success' && j.obj) {
+        if(rev!==window.VicScopeRevision?.())return;
         const next = j.obj;
+        window.VicScopeUpdate?.(next);
         const json = buildStateFingerprint(next);
         if (json !== lastStateJson) {
           lastStateJson = json;

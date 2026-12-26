@@ -133,7 +133,7 @@ function parse(t,cast,hint={}) {
   const values=(field,defs)=>unique([...defs.filter(x=>s.includes(x)),...list(hint?.[field]).filter(x=>s.includes(x) && !defs.some(y=>y.includes(x)||x.includes(y)))]);
   let a=values('angles',angles);
   if(!a.length && /三视图|[三3]个?角度/.test(s)) a=angles.slice(0,3);
-  if(!a.length && /多角度|不同角度|各个角度|各角度|多视角|不同视角/.test(s)) a=[...angles];
+  if(!a.length && /多角度|不同角度|各个角度|各角度|多视角|不同视角/.test(s)) a=angles.slice(0,3);
   let o=values('outfits',['日常装','职业装','校服','制服','西装','礼服','婚纱','战袍','睡衣','便装','古装','休闲装','工作服','白衬衫','红裙','风衣','大衣','运动装','戏服']);
   if(!o.length && /多(?:套|服装)|不同服装|不同造型|不同衣服|多种衣服|多种服装|两套|2套|日常.*职业|换装/.test(s)) o=['日常装','职业装'];
   const e=values('expressions',[...expressions,'大笑','哭泣','冷漠','严肃','开心']);
@@ -142,7 +142,7 @@ function parse(t,cast,hint={}) {
   if(reset && /保留|保持|不换脸|不改脸|不重设/.test(t)) issues.push('保留身份与重设冲突');
   const mode=/仅补|只补|补缺|补齐|补图|查漏补缺|补全/.test(s) ? 'fill' :
     /重绘|重画|重做|重制|重生|重新|再画|重设|重塑|修改|改成|换|更新|新要求|全新|改造/.test(s)||reset?'redraw':'fill';
-  const cross=/每套|各套|每种.*(?:各|都)|各(?:拍|画|做|生成|出|来|\d|[一二三四五六])|全组合|交叉|分别都|均需|每个角度.*套|每件/.test(s);
+  const cross=!/一对一|配对|分别搭配|分别生成/.test(s)&&(a.length>1&&o.length>1&&/多角度|每人|每个角色|[×x]/.test(s)||/每套|各套|每种.*(?:各|都)|各(?:拍|画|做|生成|出|来|\d|[一二三四五六])|全组合|交叉|分别都|均需|每个角度.*套|每件/.test(s));
   const pairs=[];
   const useBook=/原文|书中|原著|剧情/.test(s) && /服装|衣服|穿搭|造型/.test(s) && !o.length;
   if(useBook){
@@ -152,7 +152,7 @@ function parse(t,cast,hint={}) {
       else for(const x of combos({outfits,angles:a,expressions:e,combine:cross?'cross':'separate'},c.slug)) pairs.push({...x,slug:c.slug});
     }
   }
-  if(!useBook && !cross && /分别|搭配|配对|各自/.test(s)) {
+  if(!useBook && !cross && /一对一|分别|搭配|配对|各自/.test(s)) {
     for (const row of (Array.isArray(hint?.pairs)?hint.pairs:[])){
       const outfit=str(row?.outfit),angle=str(row?.angle),expression=str(row?.expression);
       const who=pool.filter(c=>names(c).includes(row?.name));

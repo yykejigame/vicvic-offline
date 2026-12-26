@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const Scope=require('./project-scope');
 const roleStudio = require('./role-studio').create({
   getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
   getDramaPrefs, generateImage, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
@@ -2134,6 +2135,7 @@ function createDramaProject(cfg, plan, prompt) {
       shots.map((s) => '## 第 ' + s.index + ' 镜 · ' + s.title + '\n\n' + s.script + '\n\n（时长约 ' + s.durationSec + ' 秒）\n').join('\n');
   const project = {
     id,
+    modelPrefs: Scope.current()?.defaults,
     sourceText: String(prompt || ''),
     title: plan.title,
     genre: plan.genre,
@@ -2183,6 +2185,7 @@ function createDramaProject(cfg, plan, prompt) {
 
 function ensureDramaProjectForSession(db, cfg, sess) {
   if (!sess) return null;
+  if(sess.recovered&&db.data.dramas[sess.projectId])return db.data.dramas[sess.projectId];
   const plan = normalizeDramaPlan(sess.plan || {}, sess.sourceText, (sess.plan && sess.plan.shots && sess.plan.shots.length) || Number(cfg.drama && cfg.drama.shots) || 2);
   plan.episodeScript = (sess.plan && (sess.plan.episodeScript || sess.plan.scriptText)) || '';
   plan.scenes = (sess.plan && Array.isArray(sess.plan.scenes) && sess.plan.scenes.length) ? sess.plan.scenes : plan.scenes;
@@ -2249,7 +2252,7 @@ function ensureDramaProjectForSession(db, cfg, sess) {
   if (!existing.studio) existing.characters = nextCharacters;
   if (!existing.sourceText && sess.sourceText) existing.sourceText = sess.sourceText;
   existing.scenes = clone(plan.scenes || []);
-  existing.shots = nextShots;
+  existing.shots = nextShots.map(sh=>({...existing.shots?.find(x=>x.id===sh.id),...sh}));
   if (!existing.assets) existing.assets = { character: [], image: [], clip: [], cut: [] };
   if (!existing.studio) existing.assets.character = nextCharAssets;
   else {
@@ -2272,6 +2275,7 @@ function ensureDramaProjectForSession(db, cfg, sess) {
     : '# 剧本 · ' + plan.title + '\n\n' +
       '## 世界观 / 场景设定\n\n' + plan.setting + '\n\n' +
       nextShots.map((s) => '## 第 ' + s.index + ' 镜 · ' + s.title + '\n\n' + s.script + '\n\n（时长约 ' + s.durationSec + ' 秒）\n').join('\n');
+  if(existing.episodeCount>1){syncDramaSections(existing);db.save();return existing;}
   existing.docs = {
     story: [{ id: existing.id + '-story', title: '故事大纲', content: storyContent, status: 'ready', episode: 1 }],
     script: [{ id: existing.id + '-script', title: '剧本 · 第 1 集', content: scriptContent, status: 'ready', episode: 1 }],
@@ -2944,7 +2948,7 @@ const VALID_DRAMA_INTENTS = new Set([
 function buildDramaCardMeta(project, section, episode = 1) {
   if (!project || !project.id || !project.title) return null;
   const sec = VALID_DRAMA_SECTIONS.has(section) ? section : 'story';
-  const ep = Number.isInteger(episode) && episode > 0 ? episode : 1;
+  const ep = Scope.current()?.ep || (Number.isInteger(episode) && episode > 0 ? episode : 1);
   return {
     projectId: String(project.id),
     title: String(project.title),
@@ -3081,6 +3085,8 @@ function matchExplicitDramaCommand(text, sess, project) {
     return { intent: 'reset' };
   }
 
+  const stepConfirm={'确认剧本':'script','确认故事':'story','确认画风':'style','确认场景':'scenes'};
+  if(Object.hasOwn(stepConfirm,t))return {intent:stepConfirm[t]===sess?.stage?'confirm_advance':'query_status',deterministic:true};
   // Exact top step-bar view commands (Contract 4: 100% deterministic view/query, NEVER advances stage)
   const stepBarMap = {
     '查看故事大纲': { intent: 'view_assets', targetStep: 'story', targetAsset: 'story' },
@@ -4061,13 +4067,19 @@ function getDramaModelOptions(cfg) {
 
 function getDramaPrefs(db, cfg) {
   const opts = getDramaModelOptions(cfg);
-  const cur = db && db.data && isObject(db.data.dramaPrefs) ? db.data.dramaPrefs : {};
+  const project=Scope.current()?.p;
+  const cur = {...(project?.modelPrefs || (db && db.data && isObject(db.data.dramaPrefs) ? db.data.dramaPrefs : {}))};
+  const old=project?.studio?.plan;
+  if(old&&!project.modelPrefs){
+    const candidates=opts.image.filter(o=>resolveImageProfile(cfg,o.key).model===old.modelName);
+    if(old.modelKey||candidates.length===1)cur.imageModelKey=old.modelKey||candidates[0].key;
+  }
   const prefs = {
     textModelId: opts.text.some((x) => x.id === String(cur.textModelId)) ? String(cur.textModelId) : opts.text[0].id,
     imageModelKey: opts.image.some((x) => x.key === String(cur.imageModelKey)) ? String(cur.imageModelKey) : opts.image[0].key,
     videoModelKey: opts.video.some((x) => x.key === String(cur.videoModelKey)) ? String(cur.videoModelKey) : opts.video[0].key,
   };
-  if (db && db.data) db.data.dramaPrefs = prefs;
+  if (db && db.data && !project) db.data.dramaPrefs = prefs;
   return prefs;
 }
 
@@ -4320,11 +4332,19 @@ function createServer(options) {
     }
     if (p === '/drama/roles/health') return ok(res, {build:roleStudio.BUILD, pid:process.pid});
     const cfg = loadConfigFile(configPath);
+    const bind=(b,mode)=>Scope.bind(ctx,req,b,mode,url=>{
+      const file=mediaFileFromUrl(ctx,url);
+      return file&&fs.existsSync(file);
+    });
     if (p === '/drama/roles') {
       if (req.method !== 'POST' || (req.headers.origin && req.headers.origin !== 'null' &&
           req.headers.origin !== 'file://' && req.headers.origin !== ctx.baseUrl) ||
           !String(req.headers['content-type']).startsWith('application/json')) return fail(res,'本机客户端请求无效',403);
-      try {return ok(res,roleStudio.endpoint(ctx,cfg,await readJsonBody(req)));}
+      try {
+        const body=await readJsonBody(req),scope=bind(body,'roles');
+        if(scope.error)return fail(res,scope.error,409);
+        return ok(res,roleStudio.endpoint(ctx,cfg,body));
+      }
       catch(e) {return fail(res,e.message,409);}
     }
 
@@ -4929,21 +4949,40 @@ function createServer(options) {
       if (p === '/drama/model-options') {
         return ok(res, getDramaModelOptions(cfg));
       }
+      if(p==='/drama/session/switch'&&req.method==='POST'){
+        const scope=bind(await readJsonBody(req),'switch');
+        if(scope.error)return fail(res,scope.error,409);
+        db.save(true);
+        return ok(res,{projectId:scope.id,episode:scope.ep,stage:scope.sess.stage});
+      }
       if (p === '/drama/prefs') {
         const opts = getDramaModelOptions(cfg);
+        const body=req.method==='POST'?await readJsonBody(req):Object.fromEntries(parsed.searchParams);
+        const scope=body.projectId?bind(body,'prefs'):{};
+        if(scope.error||scope.foreign)return fail(res,'请先继续该项目',409);
         const cur = getDramaPrefs(db, cfg);
+        const previous=cur.imageModelKey;
         if (req.method === 'POST') {
-          const body = await readJsonBody(req);
+          if(body.imageModelKey&&!opts.image.some(x=>x.key===body.imageModelKey))return fail(res,'模型已不可用',409);
           if (body && body.textModelId && opts.text.some((x) => x.id === String(body.textModelId))) cur.textModelId = String(body.textModelId);
           if (body && body.imageModelKey && opts.image.some((x) => x.key === String(body.imageModelKey))) cur.imageModelKey = String(body.imageModelKey);
           if (body && body.videoModelKey && opts.video.some((x) => x.key === String(body.videoModelKey))) cur.videoModelKey = String(body.videoModelKey);
-          db.data.dramaPrefs = cur;
+          if(scope.p){
+            scope.p.modelPrefs=cur;
+            const q=scope.p.studio?.plan;
+            if(q?.state==='preview'&&(previous!==cur.imageModelKey||q.modelKey&&q.modelKey!==cur.imageModelKey||q.modelName!==resolveImageProfile(cfg,cur.imageModelKey).model)){
+              q.modelChanged=true;
+              if(Scope.dialog(scope.sess))Scope.dialog(scope.sess).actions=[];
+            }
+          }else db.data.dramaPrefs = cur;
           db.save();
         }
         return ok(res, { prefs: cur, options: opts });
       }
       if (p === '/drama/session/state') {
-        const sess = (db.data.dramaSessions || {})['106'] || null;
+        const scope=bind(req.method==='POST'?await readJsonBody(req):Object.fromEntries(parsed.searchParams),'state');
+        if(scope.error)return fail(res,scope.error,409);
+        const sess=scope.sess;
         const prefs = getDramaPrefs(db, cfg);
         const stage = sess ? sess.stage : null;
         const total = DRAMA_STEPS.length;
@@ -4953,7 +4992,11 @@ function createServer(options) {
         const roleBusy = roleStudio.summary(project)?.busy;
         const generating = !!(project?.generating || roleBusy);
         const generatingStep = roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
-        const assetSummary = computeDramaAssetSummary(sess, project);
+        const assetSummary = computeDramaAssetSummary(sess, project && project.episodeCount>1 ? {
+          ...project,assets:Object.fromEntries(Object.entries(project.assets||{}).map(([k,v])=>[k,Array.isArray(v)&&k!=='character'?v.filter(a=>Number(a.episode||1)===scope.ep):v])),
+          shots:project.shots?.filter(x=>Number(x.episode||1)===scope.ep),
+          docs:{...project.docs,script:project.docs?.script?.filter(x=>Number(x.episode||1)===scope.ep)}
+        }:project);
         const recentErrors = project && Array.isArray(project.recentErrors) ? project.recentErrors.slice(0, 10) : [];
         return ok(res, {
           mode: (cfg.drama && cfg.drama.mode) || 'auto',
@@ -4963,8 +5006,8 @@ function createServer(options) {
           steps: DRAMA_STEPS,
           generating,
           generatingStep,
-          assetSummary,
-          recentErrors,
+          assetSummary,title:project?.title,episode:scope.ep,epoch:scope.active.epoch,
+          recentErrors:recentErrors.filter(x=>Number(x.episode||1)===scope.ep),
           projectId,
           prefs,
           options: getDramaModelOptions(cfg),
@@ -5046,13 +5089,19 @@ function createServer(options) {
       }
       if (p === '/agent/drama/status') {
         const body = req.method === 'POST' ? await readJsonBody(req) : {};
-        const sess = (db.data.dramaSessions || {})['106'] || null;
+        const scope=bind({...Object.fromEntries(parsed.searchParams),...body},'status');
+        if(scope.error)return fail(res,scope.error,409);
+        const sess=scope.sess;
         const pid = (body && body.projectId) || (sess && sess.projectId) || null;
         const project = pid && db.data.dramas ? db.data.dramas[pid] : null;
         const roleBusy = roleStudio.summary(project)?.busy;
         const generating = !!(project?.generating || roleBusy);
         const generatingStep = roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
-        const assetSummary = computeDramaAssetSummary(sess, project);
+        const assetSummary = computeDramaAssetSummary(sess, project && project.episodeCount>1 ? {
+          ...project,assets:Object.fromEntries(Object.entries(project.assets||{}).map(([k,v])=>[k,Array.isArray(v)&&k!=='character'?v.filter(a=>Number(a.episode||1)===scope.ep):v])),
+          shots:project.shots?.filter(x=>Number(x.episode||1)===scope.ep),
+          docs:{...project.docs,script:project.docs?.script?.filter(x=>Number(x.episode||1)===scope.ep)}
+        }:project);
         const recentErrors = project && Array.isArray(project.recentErrors) ? project.recentErrors.slice(0, 10) : [];
         return ok(res, {
           busy: generating,
@@ -5060,8 +5109,8 @@ function createServer(options) {
           stage: sess ? sess.stage : null,
           projectId: pid,
           generatingStep,
-          assetSummary,
-          recentErrors,
+          assetSummary,title:project?.title,episode:scope.ep,epoch:scope.active.epoch,
+          recentErrors:recentErrors.filter(x=>Number(x.episode||1)===scope.ep),
         });
       }
       if (p === '/agent/drama/models') {
@@ -5228,7 +5277,9 @@ function createServer(options) {
       if (p === '/agent/history') {
         const body = await readJsonBody(req);
         const agentId = String(body.agentId);
-        const msgs = (db.data.agentHistory[agentId] || []).map(normalizeHistoryMessage);
+        const scope=agentId==='106'?bind(body,'history'):null;
+        if(scope?.error)return fail(res,scope.error,409);
+        const msgs = (scope?Scope.history(db.data,scope):db.data.agentHistory[agentId] || []).map(normalizeHistoryMessage);
         return ok(res, { messages: msgs, hasMore: false });
       }
       if (p === '/agent/chat') {
@@ -5236,7 +5287,19 @@ function createServer(options) {
         const agentId = body.agentId !== undefined ? String(body.agentId) : '';
         const agent = agents.find((a) => String(a.id) === agentId) || { id: agentId, slug: 'image', name: 'Agent' };
         const slug = agent.slug;
-        const message = String(body.message || '');
+        const defaults=slug==='drama'?getDramaPrefs({data:{dramaPrefs:db.data.dramaPrefs}},cfg):null;
+        const scope=defaults?bind(body,'chat'):null;
+        if(scope&&body.message==='暂不选择')return ok(res,{message:buildDramaReply({text:'保留原项目。'})});
+        if(scope?.error){
+          const options=scope.choices?.slice(0,8).map(p=>'继续制作 '+p.id);
+          if(options?.length===1)options.push('暂不选择');
+          return ok(res,{message:buildDramaReply({text:[scope.error,...(scope.choices||[]).map(p=>'《'+p.title+'》 · 第 1 集 · '+p.id)].join('\n'),choice:options?.length?{question:'继续哪部短剧？',options}:null})});
+        }
+        if(scope){
+          scope.defaults=defaults;
+          if(scope.unlock)res.once('finish',scope.unlock);
+        }
+        const message = String(scope?.command??body.message??'');
         let reference = null;
         if (body.reference && body.reference.objectKey) {
           const file = uploadPath(ctx, body.reference.objectKey);
@@ -5245,11 +5308,11 @@ function createServer(options) {
             reference = { buffer: fs.readFileSync(file), mime, url: `${ctx.baseUrl}/upload/${encodeURIComponent(body.reference.objectKey)}` };
           }
         }
-        const hist = db.data.agentHistory[agentId] || [];
+        const hist = scope?Scope.history(db.data,scope):db.data.agentHistory[agentId] || [];
         const userMsg = {
           id: randomId('user'),
           role: 'user',
-          content: message,
+          content: body.message,
           created_at: new Date(Date.now() - 1).toISOString(),
           ...(reference
             ? { meta: { referenceImage: { url: reference.url, objectKey: body.reference.objectKey, mimeType: reference.mime } } }
@@ -5322,14 +5385,29 @@ function createServer(options) {
             }
           } else if (slug === 'drama') {
             const confirmMode = cfg.drama && (String(cfg.drama.mode || '').toLowerCase() === 'confirm' || cfg.drama.confirmSteps === true);
-            const roleReply = await roleStudio.chat(ctx,cfg,db.data.dramaSessions[agentId],message.trim(),body.dialog);
+            const sessionKey=scope.sk;
+            const roleReply = scope.fresh?null
+              : scope.p&&/^(重新开始|重来|重置|reset|\/reset|从头开始)$/i.test(message.trim())?buildDramaReply({text:'原项目已保留。请发送“新建故事：”和故事正文。'})
+              : scope.change ? buildDramaReply({text:'已切到《'+scope.p.title+'》第 '+scope.ep+' 集 · '+(DRAMA_STEPS.find(x=>x.key===scope.sess.stage)?.label||'待核对')})
+              : scope.p&&(message.length>=280||message.includes('\n')||message.length>=120&&/《|章|全文/.test(message)) ? buildDramaReply({text:'请发送“新建故事：”加正文，或在角色库补导入原文。'})
+              : scope.foreign&&!/^(查看|看看|播放|看)|角色|定妆|多角度|服装|构图|先看/.test(message)?buildDramaReply({text:'请先继续制作《'+scope.p.title+'》。'})
+              : await roleStudio.chat(ctx,cfg,scope.sess,message.trim(),body.dialog);
             if (roleReply) {
               assistantMsg = roleReply;
-            } else if (!confirmMode) {
+            } else if(scope.p&&/^(查看|看看|播放)/.test(message)&&/剧本|故事|大纲|画风|场景/.test(message)){
+              const step=/剧本/.test(message)?'script':/画风/.test(message)?'style':/场景/.test(message)?'scenes':'story';
+              assistantMsg=buildDramaStepViewReply(scope.sess,scope.p,cfg,getDramaPrefs(db,cfg),step,'');
+            } else if(scope.ep>1&&['script','style','characters'].includes(scope.sess?.stage)&&
+                matchExplicitDramaCommand(message,scope.sess,scope.p)?.intent==='confirm_advance'){
+              scope.sess.stage={script:'style',style:'characters',characters:'scenes'}[scope.sess.stage];
+              assistantMsg=buildStepPromptReply(scope.sess.stage,scope.sess,scope.p,'',cfg);
+            } else if(scope.foreign||scope.sess?.stage==='review'||scope.ep>1){
+              assistantMsg=buildDramaReply({text:'请先核对该项目本集进度，角色库仍可使用。'});
+            } else if (!confirmMode&&!scope.p) {
               const prefsAuto = getDramaPrefs(db, cfg);
               const plan = await buildDramaPlan(ctx, cfg, message, prefsAuto.textModelId);
               const project = createDramaProject(cfg, plan, message);
-              db.data.dramaSessions[agentId] = {stage:'video',autoProject:true,plan,sourceText:message,projectId:project.id,updatedAt:Date.now()};
+              db.data.dramaSessions[sessionKey] = {stage:'video',autoProject:true,plan,sourceText:message,projectId:project.id,updatedAt:Date.now()};
               project.generating = true;
               project.generatingStep = 'characters';
               db.data.dramas[project.id] = project;
@@ -5343,12 +5421,10 @@ function createServer(options) {
                 dramaCard: buildDramaCardMeta(project, 'story', 1),
               });
             } else {
-              const sessionKey = String(agentId);
+
               const prefs = getDramaPrefs(db, cfg);
               const mtrim = String(message || '').trim();
               const resetOnly = /^(重新开始|重来|重置|reset|\/reset|从头开始)$/i.test(mtrim);
-              // A long pasted text (novel/script) always starts a fresh story, even if a previous session is mid-way.
-              const isNewStoryText = !resetOnly && (mtrim.length >= 300 || (/《[^》]{2,}》|第[0-9一二三四五六七八九十百千]+章|完整版|全文/.test(mtrim) && mtrim.length >= 120));
               let sess = db.data.dramaSessions[sessionKey];
 
               const setStage = (stage) => {
@@ -5445,12 +5521,6 @@ function createServer(options) {
                   db.save();
                   assistantMsg = buildStepPromptReply('story', sess, null, '', cfg);
                 }
-              } else if (isNewStoryText) {
-                const plan = normalizeDramaPlan(await buildDramaPlan(ctx, cfg, mtrim, prefs.textModelId), mtrim, Number(cfg.drama && cfg.drama.shots) || 2);
-                sess = { stage: 'story', plan, sourceText: mtrim, updatedAt: Date.now() };
-                db.data.dramaSessions[sessionKey] = sess;
-                db.save();
-                assistantMsg = buildStepPromptReply('story', sess, null, '', cfg);
               } else {
                 let project = getProject();
                 const route = await routeDramaIntent(cfg, sess, project, mtrim, { ctx, prefs });
@@ -5459,23 +5529,11 @@ function createServer(options) {
                     !(sess.stage==='characters' && (mtrim==='生成角色定妆照' || /^重绘角色：/.test(mtrim)))) {
                   assistantMsg = buildCharactersRichReply(sess,project,'请在角色库选择范围并预览，未发起生成。',cfg);
                 } else if (route.intent === 'reset') {
-                  delete db.data.dramaSessions[sessionKey];
-                  db.save();
-                  assistantMsg = buildDramaReply({
-                    text: '已重置，请发送小说/梗概，我们从第 1 步（故事）重新开始。',
-                  });
+                  assistantMsg=buildDramaReply({text:'已保留当前项目。请用“新建故事：”加正文开启另一部短剧。'});
                 } else if (route.intent === 'view_assets') {
-                  // NEVER modifies sess.stage!
-                  assistantMsg = buildDramaStepViewReply(sess, project, cfg, prefs, route.targetStep || sess.stage, route.targetAsset || '');
+                  assistantMsg=buildDramaStepViewReply(sess,project,cfg,prefs,route.targetStep||sess.stage,route.targetAsset||'');
                 } else if (route.intent === 'query_status') {
-                  // NEVER modifies sess.stage!
-                  if (sess.stage === 'done' && !route.deterministic && !/[?？]|吗|么|呢|进度|进展|状态|好了|完了|看|查|错|败|视频|角色|分镜|成片|封面/.test(mtrim) && mtrim.length >= 12) {
-                    const plan = normalizeDramaPlan(await buildDramaPlan(ctx, cfg, mtrim, prefs.textModelId), mtrim, Number(cfg.drama && cfg.drama.shots) || 2);
-                    sess = { stage: 'story', plan, sourceText: mtrim, updatedAt: Date.now() };
-                    db.data.dramaSessions[sessionKey] = sess;
-                    db.save();
-                    assistantMsg = buildStepPromptReply('story', sess, null, '', cfg);
-                  } else if (route.targetStep === 'characters' || route.targetAsset === 'character') {
+                  if (route.targetStep === 'characters' || route.targetAsset === 'character') {
                     assistantMsg = buildCharactersRichReply(sess, project, route.reply || '', cfg);
                   } else if (route.targetStep === 'shots' || route.targetAsset === 'image') {
                     assistantMsg = buildKeyframesRichReply(sess, project, route.reply || '', '');
@@ -5988,7 +6046,18 @@ function createServer(options) {
           : [assistantMsg];
         const normMsgs = rawOutMsgs.map((m) => normalizeHistoryMessage(m));
         for (const nm of normMsgs) hist.push(nm);
-        db.data.agentHistory[agentId] = hist;
+        if(scope){
+          const session=db.data.dramaSessions[scope.sk];
+          const pid=session?.projectId||scope.id;
+          const k=pid?Scope.key(pid,scope.ep):scope.k;
+          db.data.agentHistory[k]=hist;
+          if(!scope.id&&session&&(scope.fresh||pid&&scope.active.draft===scope.sk)){
+            if(pid||scope.fresh)Scope.activate(db.data,{...scope,id:pid,draft:pid?undefined:scope.sk});
+          }
+          if(pid&&session?.projectId===pid&&scope.sk!=='106')db.data.dramaSessions[k]=session;
+          if(scope.change&&normMsgs[0]?.meta)normMsgs[0].meta.scopeChanged=true;
+          if(scope.p&&scope.command!=null&&!scope.change)normMsgs[0].content='《'+scope.p.title+'》 · '+normMsgs[0].content;
+        }else db.data.agentHistory[agentId] = hist;
         const primaryNorm = normMsgs[0];
         const lastNorm = normMsgs[normMsgs.length - 1];
         const preview = lastNorm.meta && lastNorm.meta.type === 'image'
@@ -5998,6 +6067,7 @@ function createServer(options) {
           : String(lastNorm.content || '').slice(0, 80);
         upsertConversation(db, cfg, 'agent', agentId, { touch: true, lastMessage: preview, lastTime: Date.now() });
         db.save();
+        scope?.unlock?.();
         const respObj = { message: primaryNorm };
         if (normMsgs.length > 1) respObj.messages = normMsgs;
         return ok(res, respObj);

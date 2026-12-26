@@ -2,7 +2,8 @@
 const fs=require('node:fs');
 const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
-const BUILD='dialog-4.0-025016';
+const Scope=require('./project-scope');
+const BUILD='scope-5.1-052022';
 const assert=(b,msg)=>{if(!b) throw new Error(msg);};
 const openState=s=>['running','paused','interrupted','cancelling'].includes(s);
 const done=s=>['success','reuse'].includes(s);
@@ -39,7 +40,7 @@ function summary(p) {
   const plan=stats(s.plan),book=coverage(p);
   if(plan?.state==='running' && !live.has(s.plan)) plan.state='interrupted';
   if(book?.state==='running' && !live.has(s.book)) book.state='interrupted';
-  return {plan,book,stale:(p.shots||[]).filter(sh=>sh.roleStale).length,
+  return {plan,book,stale:(p.shots||[]).filter(sh=>sh.roleStale||p.reviewShots?.[sh.id]).length,
     people:active(p).length,review:active(p).filter(c=>c.review).length,
     busy:[plan,book].some(x=>x && ['running','cancelling'].includes(x.state))};
 }
@@ -140,7 +141,7 @@ function configHash(profile) {
   return hash({key:profile.key,version:profile.version,provider,model,baseUrl,editPath,generationPath,size,extraBody,bodyTemplate,editMode,ref:referenceMode(profile)});
 }
 function signature(p,c,look,model,parent,note) {
-  return hash([BUILD,p.id,c.slug,c.name,c.identity,c.appearance,c.bio,p.settings?.style,look,model,look?parent:null,note]);
+  return hash(['dialog-4.0-025016',p.id,c.slug,c.name,c.identity,c.appearance,c.bio,p.settings?.style,look,model,look?parent:null,note]);
 }
 function snapshot(p,profile){
   return hash([p.id,p.studio.rev,configHash(profile),p.settings?.style,active(p).map(c=>[c.slug,c.name,c.identity,c.appearance,c.bio,c.review]),
@@ -156,7 +157,7 @@ async function permit(ctx,fn) {
 function create(api) {
   const profile=(ctx,cfg)=>api.resolveImageProfile(cfg,api.getDramaPrefs(ctx.db,cfg).imageModelKey);
   const textProfile=(ctx,cfg)=>api.resolveTextProfile(cfg,api.getDramaPrefs(ctx.db,cfg).textModelId);
-  const session=(ctx,p)=>{const s=ctx.db.data.dramaSessions?.['106'];return s?.projectId===p.id?s:null;};
+  const session=(ctx,p)=>{const s=Scope.current()?.sess??ctx.db.data.dramaSessions?.[Scope.key(p.id,1)]??ctx.db.data.dramaSessions?.['106'];return s?.projectId===p.id?s:null;};
   function save(ctx,p,refresh=false) {
     if(refresh) {
       projectRoster(p,session(ctx,p));
@@ -217,6 +218,9 @@ function create(api) {
     const people=active(p).filter(c=>spec.all||spec.ids.includes(c.slug));
     if(!people.length || (!spec.all && people.length!==spec.ids.length)) issues.push('请核对目标角色');
     if(spec.pairs.some(x=>x.slug && !people.some(c=>c.slug===x.slug))) issues.push('配对含未选角色');
+    if(Scope.current()?.p===p&&!p.modelPrefs)p.modelPrefs=api.getDramaPrefs(ctx.db,cfg);
+    const requested=modelKey||p.modelPrefs?.imageModelKey;
+    if(requested&&!api.getDramaModelOptions(cfg).image.some(x=>x.key===requested))issues.push('项目图片模型已不可用，请重新选择');
     const image=modelKey?api.resolveImageProfile(cfg,modelKey):profile(ctx,cfg), model=configHash(image),jobs=[];
     const canRef=referenceMode(image);
     for(const c of people){
@@ -248,7 +252,8 @@ function create(api) {
     }
     if(jobs.some(j=>!done(j.status))&&!api.profileReady(image)) issues.push('请配置图片模型');
     assert(new Set(jobs.map(j=>j.key)).size===jobs.length,'组合重复');
-    const plan=s.plan={id:id(),projectId:p.id,state:'preview',snapshot:snapshot(p,image),createdAt:Date.now(),
+    if(s.plan?.state==='preview')(s.savedPreviews??=[]).push(s.plan);
+    const plan=s.plan={owner:Scope.current()?.w,epoch:Scope.current()?.active?.epoch,episode:Scope.current()?.ep||1,boot:Scope.boot,id:id(),projectId:p.id,state:'preview',snapshot:snapshot(p,image),createdAt:Date.now(),
       modelKey,model,modelName:image.model,spec,people:people.length,issues:unique(issues),jobs};
     save(ctx,p);
     return plan;
@@ -328,6 +333,7 @@ function create(api) {
   function execute(ctx,cfg,p,b) {
     const plan=access(ctx,p).plan;
     assert(plan && b.planId===plan.id && b.projectId===plan.projectId,'计划已失效，请重新预览');
+    if(b.action==='confirm')assert((!plan.owner||plan.owner===Scope.current()?.w)&&plan.epoch===Scope.current()?.active?.epoch&&(plan.episode||1)===(Scope.current()?.ep||1)&&!plan.modelChanged&&plan.boot===Scope.boot,'模型或运行环境已变化，请重新预览');
     if(b.action==='confirm' && plan.state!=='preview') return;
     if(b.action==='confirm' && Date.now()-plan.createdAt>24*3600000){
       plan.state='expired';save(ctx,p);throw Error('预览已过期，请重新核对');
@@ -343,6 +349,9 @@ function create(api) {
     }
     assert(!p.generating && !live.has(plan),'请等待在途任务结束');
     assert(!plan.issues.length,'请先解决待确认项并重新预览');
+    const selected=plan.modelKey||p.modelPrefs?.imageModelKey;
+    assert(!selected||api.getDramaModelOptions(cfg).image.some(o=>o.key===selected),'图片模型已移除，请重新选择');
+    assert(plan.jobs.every(j=>!j.anchorId||available(ctx,anchor(p,bySlug(p,j.slug)))&&anchor(p,bySlug(p,j.slug)).id===j.anchorId),'参考图变化，请重新预览');
     if(plan.snapshot!==snapshot(p,plan.modelKey?api.resolveImageProfile(cfg,plan.modelKey):profile(ctx,cfg)) || plan.jobs.some(j=>j.status==='reuse' && !available(ctx,current(slot(p,j.key))))){
       plan.state='expired';save(ctx,p);throw Error('输入、模型或引用版本已变化，请重新预览');
     }
@@ -484,15 +493,16 @@ function create(api) {
       id:v.id,number:v.number,status:v.status,anchorId:v.anchorId,model:v.model,legacy:v.legacy,url:url(v.url),createdAt:v.createdAt,
       stale:!!(t.look && v.anchorId!==anchor(p,bySlug(p,t.slug)||{slug:t.slug})?.id)
     }))}));
-    return {projectId:p.id,title:p.title,rev:s.rev,stage:ss?.stage,summary:summary(p),description:describe(p),
-      source:{chars:src.text.length,reason:src.reason},chosen:s.chosen,plan:s.plan||null,
+    return {projectId:p.id,title:p.title,episode:Scope.current()?.ep||1,rev:s.rev,stage:ss?.stage,summary:summary(p),description:describe(p),
+      source:{chars:src.text.length,reason:src.reason},chosen:s.chosen,plan:s.plan?{...s.plan,modelChanged:!!s.plan.modelChanged||s.plan.boot!==Scope.boot||
+        s.plan.epoch!==Scope.current()?.active?.epoch||s.plan.owner!==Scope.current()?.w}:null,
       book:s.book?{chapters:s.book.chapters,chunks:s.book.chunks}:null,
       characters:active(p).map(c=>({...c,evidence:(c.evidence||[]).map(({quote,key,chapter,start})=>({quote,key,chapter,start})),
         merged:p.characters.filter(x=>x.mergedInto===c.slug).map(x=>({name:x.name,slug:x.slug}))})),
-      slots,shots:(p.shots||[]).map(sh=>({id:sh.id,title:sh.title,refs:selection(p,sh),stale:sh.roleStale}))};
+      slots,shots:(p.shots||[]).map(sh=>({id:sh.id,title:sh.title,refs:selection(p,sh),stale:!!(sh.roleStale||p.reviewShots?.[sh.id])}))};
   }
   function endpoint(ctx,cfg,b){
-    const ss=ctx.db.data.dramaSessions?.['106'];
+    const ss=Scope.current()?.sess??ctx.db.data.dramaSessions?.['106'];
     let p=b.projectId?ctx.db.data.dramas[b.projectId]:null;
     if(!b.projectId && b.action==='open' && ss?.plan) p=ss.projectId?ctx.db.data.dramas[ss.projectId]:api.ensureDramaProjectForSession(ctx.db,cfg,ss);
     assert(p?.id && (p.id===b.projectId || !b.projectId && b.action==='open'),'请先创建或选择短剧项目');
@@ -544,7 +554,7 @@ function create(api) {
       if(envelope.v!==1 || !['input','view','action'].includes(envelope.type))return invalid();
       if(envelope.type!=='input'&&(!sess?.projectId||sess.projectId!==envelope.projectId))return invalid();
       if(envelope.type==='action'){
-        if(!/^[0-9a-f-]{36}$/.test(envelope.token)||!sess.dialog?.actions?.some(a=>a.token===envelope.token&&a.label===t))return invalid();
+        if(!/^[0-9a-f-]{36}$/.test(envelope.token)||!Scope.dialog(sess)?.actions?.some(a=>a.token===envelope.token&&a.label===t))return invalid();
         t+=' · '+envelope.token;
       }
       if(envelope.type==='view'){

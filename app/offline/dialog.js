@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const D=require('./role-director');
+const Decision=require('./decision');
 const {active,id,unique,hash}=D;
 const question='要查看哪位角色，或为谁预览什么造型？';
 const number=x=>Number(x)||'零一二三四五六七八九十'.indexOf(x);
@@ -49,19 +50,43 @@ module.exports=function createDialog(api,h){
     }
     if(t.length>300||/^《|^第[零一二三四五六七八九十0-9]+章/.test(t))return null;
     const cast=active(p),q=p.studio?.plan;
-    const m=sess.dialog?.projectId===p.id?sess.dialog:{projectId:p.id,visible:[],focus:[],actions:[]};
-    const stamp=(read=false)=>hash([p.id,read?null:p.studio?.rev,p.studio?.plan?.id,read?null:p.studio?.plan?.state,cast.map(c=>c.slug)]);
+    const prior=require('./project-scope').dialog(sess);
+    const m=prior?.projectId===p.id?prior:{projectId:p.id,visible:[],focus:[],actions:[]};
+    const owner=require('./project-scope').current();
+    const stamp=(read=false)=>hash([owner?.w,owner?.active?.epoch,p.id,p.modelPrefs,read?null:p.studio?.rev,p.studio?.plan?.id,read?null:p.studio?.plan?.state,cast.map(c=>c.slug)]);
+    const ep=owner?.ep||1;
+    const decision=Decision.decide(p,sess,t,m.focus,ep);
     const version=stamp();
-    const remember=()=>{sess.dialog=m;ctx.db.save(true)};
+    const shotStamp=shot=>hash([p.id,ep,shot,p.settings,p.modelPrefs,p.studio?.rev,p.studio?.bindings?.[shot.id],
+      (p.assets.image||[]).filter(x=>x.groupKey===shot.id).map(x=>[x.id,x.url,x.status])]);
+    const pending=()=>sess.composition?.[owner?.w||'default'];
+    const saveShot=value=>{(sess.composition??={})[owner?.w||'default']=value};
+    function shotProposal(proposal){
+      const shot=p.shots.find(x=>x.id===proposal.target);
+      if(!shot||p.generating||proposal.digest&&shotStamp(shot)!==proposal.digest)return reply('镜头已变化或正在制作，请重新核对。');
+      const draft={...proposal,digest:shotStamp(shot),id:id()};
+      saveShot(draft);
+      button('确认仅改第 '+proposal.index+' 镜构图','composition',draft.id);
+      const src=media(api,ctx,p.assets.image?.find(x=>x.groupKey===shot.id)?.url);
+      return rich(src?[{src,name:shot.title,caption:'原关键帧'}]:[],
+        '《'+p.title+'》第 '+ep+' 集 · 仅第 '+proposal.index+' 镜构图：'+proposal.change+'。只改一条构图说明，保留原图、视频及其他镜头。下游待复核，不调用生成模型。','image');
+    }
+    const remember=()=>{require('./project-scope').dialog(sess,m);ctx.db.save(true)};
     const buttons=[];
     function button(label,action,arg){
       const token=id();
-      m.actions.push({token,label,action,arg,version:stamp(['inspect','view'].includes(action)),expires:Date.now()+1800000});
+      m.actions.push({boot:require('./project-scope').boot,token,label,action,arg,version:stamp(['inspect','view'].includes(action)),expires:Date.now()+1800000});
       buttons.push({label,token});
     }
     function rich(items,note,kind='character',details=''){
-      const dramaCard=api.buildDramaCardMeta(p,kind);
-      dramaCard.results={items,note,kind,details,buttons};
+      const dramaCard=api.buildDramaCardMeta(p,kind,owner?.ep||1);
+      const info=Decision.report(p,sess,kind,decision.reason,ep);
+      if(kind==='character'&&info.reason==='ROUTE_EXISTING'){
+        info.reason=items.length?'SHOW_ASSETS':info.blockers.length?'PLAN_BLOCKED':info.state==='preview'?'PLAN_PREVIEW':'TASK_STATUS';
+      }
+      if(kind==='image'&&pending()){info.target=pending().target;info.confirmation=true;info.total=1;}
+      info.next=buttons.map(x=>x.label);
+      dramaCard.results={items,note,kind,details,buttons,decision:info};
       m.actions=m.actions.slice(-80);remember();
       return api.buildDramaReply({text:'',dramaCard});
     }
@@ -77,7 +102,7 @@ module.exports=function createDialog(api,h){
         const looks=unique(slots.flatMap(s=>Object.values(s.look||{}))).filter(x=>filter.includes(x));
         for(const c of cast.filter(c=>!ids.length||ids.includes(c.slug))){
           const own=slots.filter(s=>s.slug===c.slug);
-          const a=p.assets.character.find(a=>a.groupKey===c.slug);
+          const a=p.assets?.character?.find(a=>a.groupKey===c.slug);
           if(!own.length&&!ver&&!looks.length&&a?.status!=='failed')add(a?.url,c.name,c.slug,'基础照');
           for(const slot of own){
             if(looks.some(x=>!Object.values(slot.look||{}).includes(x)))continue;
@@ -88,19 +113,22 @@ module.exports=function createDialog(api,h){
             }
           }
         }
-        if(!ids.length){m.visible=rows.map(x=>x.slug);m.focus=[]}
+        if(!ids.length){m.visible=unique(rows.map(x=>x.slug));m.focus=[]}
         else m.focus=ids;
         m.last='view';
       }else if(kind==='cover'){if(p.coverGenerated||p.coverStatus==='ready')add(p.coverUrl,'封面');}
-      else for(const a of p.assets[kind]||[])if(a.status!=='failed')add(a.url,a.title||subjects[kind]);
+      else for(const a of p.assets[kind]||[])if(Number(a.episode||1)===(owner?.ep||1)&&a.status!=='failed')add(a.url,a.title||subjects[kind]);
       if(!rows.length){
+        if(kind==='character'&&decision.operation==='combined')return inspect();
         if(kind==='character')remember();
         if(kind==='scene'&&sess.plan.scenes?.length)return null;
         return api.buildDramaReply({text:'还没有可查看的'+subjects[kind]+'。可在对应步骤核对素材。',choice:{question:'查看其他内容',options:['查看角色计划','查看故事大纲']}});
       }
-      const waiting=kind==='character'&&q?.state==='preview'?q.jobs.filter(j=>j.look&&j.status==='waiting').length:0;
-      if(kind==='character'&&q)button('查看角色计划','inspect');
-      return rich(rows,waiting?'另有 '+waiting+' 项新增造型未执行。':'',kind,waiting?q.issues.join('；'):'');
+      const current=p.studio?.plan;
+      const waiting=kind==='character'&&current?.state==='preview'?current.jobs.filter(j=>j.look&&j.status==='waiting').length:0;
+      if(kind==='character'&&current)button('查看角色计划','inspect');
+      const label=waiting?'另有 '+waiting+' 项新增造型未执行。模型 '+current.modelName+'，共 '+current.jobs.length+' 项。':'';
+      return rich(rows,label,kind,waiting?[...current.issues,...current.jobs.map(j=>j.name+' · '+h.label(j.look))].join('\n'):'');
     }
     function inspect(){
       const plan=p.studio?.plan;
@@ -109,7 +137,7 @@ module.exports=function createDialog(api,h){
       const names=unique(plan.jobs.map(j=>j.name));
       const n=a.state==='failed'?a.failed:a.waiting;
       const states={preview:'预览，尚未执行',running:'执行中',failed:'部分失败',paused:'已暂停',cancelled:'已取消',complete:'已完成',interrupted:'执行中断',noop:'无需生成',expired:'计划已过期',cancelling:'正在取消'};
-      const note=(states[a.state]||'角色计划')+' · '+names.join('、')+' · '+plan.modelName+' · 共 '+a.total+' 项，缺 '+a.missing+'，复用 '+a.reuse+'，成功 '+a.success+'，失败 '+a.failed+'，待执行 '+n+'。'+(n?'执行可能消耗额度。':'');
+      const note=(plan.modelChanged?'项目模型已变化，旧确认失效。':'')+(states[a.state]||'角色计划')+' · '+names.join('、')+' · '+plan.modelName+' · 共 '+a.total+' 项，缺 '+a.missing+'，复用 '+a.reuse+'，成功 '+a.success+'，失败 '+a.failed+'，待执行 '+n+'。'+(n?'执行可能消耗额度。':'');
       const details=[...plan.issues,stats.book&&!stats.book.complete?'原著尚未覆盖全文':'',...plan.jobs.map(j=>j.name+' · '+h.label(j.look)+(j.depends?'（先补基础照）':'')+(j.status==='failed'?' · 失败':''))].filter(Boolean).join('\n');
       if(a.state==='complete'){
         const ready=new Set(plan.jobs.map(j=>j.version));
@@ -121,7 +149,10 @@ module.exports=function createDialog(api,h){
         if(rows.length)return rich(rows,note,'character',details);
       }
       if(a.state==='preview'){
-        if(!plan.issues.length&&n)button('确认执行 '+n+' 项','confirm');
+        if(plan.modelChanged||plan.boot!==require('./project-scope').boot||plan.owner&&plan.owner!==owner?.w||
+           plan.epoch!==owner?.active?.epoch){
+          button('按所选模型重新计算并预览','model',api.getDramaPrefs(ctx.db,cfg).imageModelKey);
+        }else if(!plan.issues.length&&n)button('确认执行 '+n+' 项','confirm');
         if(plan.issues.some(x=>/参考图|参考素材|图片模型/.test(x))){
           for(const opt of api.getDramaModelOptions(cfg).image){
             const model=api.resolveImageProfile(cfg,opt.key);
@@ -142,19 +173,55 @@ module.exports=function createDialog(api,h){
     try{
       if(cmd){
         const a=m.actions.find(a=>a.token===cmd[2]&&a.label===cmd[1]);
-        if(!a||a.version!==stamp(['inspect','view'].includes(a.action))||a.expires<Date.now())return reply('操作已过期，请重新查看计划。');
+        if(!a||a.boot!==require('./project-scope').boot||a.version!==stamp(['inspect','view'].includes(a.action))||a.expires<Date.now())return reply('操作已过期，请重新查看计划。');
         m.actions=m.actions.filter(x=>x!==a);
+        if(a.action==='composition'){
+          const draft=pending(),shot=p.shots.find(x=>x.id===draft?.target);
+          if(!shot||draft.id!==a.arg||p.generating||draft.digest!==shotStamp(shot))return reply('镜头版本已变化，请重新核对。');
+          const previous=shot.imagePrompt;
+          (p.compositionHistory??=[]).push({shotId:shot.id,episode:ep,previous,at:Date.now()});
+          shot.imagePrompt=(previous||'')+'。构图调整：'+draft.change;
+          const bound=sess.plan.shots?.find(x=>x.id===shot.id);
+          if(bound)bound.imagePrompt=shot.imagePrompt;
+          (p.reviewShots??={})[shot.id]={episode:ep,reason:'COMPOSITION_CHANGED',downstream:['image','clip','cut']};
+          saveShot(null);remember();
+          return rich([],'第 '+draft.index+' 镜构图已更新。旧关键帧、视频与成片保留待复核，未自动重跑。','image');
+        }
         if(a.action==='view')return show('character');
         if(a.action==='inspect')return inspect();
         if(a.action==='model'){
           if(!q||q.state!=='preview')return reply('计划已变化。');
-          h.preview(ctx,cfg,p,{...q.spec,issues:q.issues.filter(x=>!/参考图|参考素材|图片模型/.test(x))},false,a.arg);
+          const ids=unique(q.jobs.map(j=>j.slug));
+          if(!ids.length||ids.some(slug=>!cast.some(c=>c.slug===slug)))return reply('角色名单已变化，请核对原目标。');
+          const selected=api.getDramaModelOptions(cfg).image.find(x=>x.key===a.arg);
+          if(!selected)return reply('所选模型已不可用。');
+          h.preview(ctx,cfg,p,{...q.spec,all:false,ids,issues:q.issues.filter(x=>!/参考图|参考素材|图片模型/.test(x))},false,a.arg);
         }else{
           h.execute(ctx,cfg,p,{projectId:p.id,planId:q.id,action:a.action});
         }
         m.last=a.action;return inspect();
       }
       if(/ · [a-f0-9-]{20,}$/.test(t))return reply('操作无效。');
+      if(decision.operation==='shot')return shotProposal(decision);
+      if(decision.operation==='askShot')return reply('请指定单个镜头和构图，例如“只改第 2 镜构图为近景”。');
+      if(decision.operation==='resume'){
+        if(pending()&&q?.state==='preview'&&!/镜头|角色/.test(t))return reply('请指定“继续镜头构图”或“查看角色计划”。');
+        if(pending())return shotProposal(pending());
+        if(q)return inspect();
+        return reply('当前没有待确认的局部修改，请核对本集步骤。');
+      }
+      if(t==='继续镜头构图')return pending()?shotProposal(pending()):reply('本窗口没有镜头修改待办。');
+      if(decision.operation==='hold')return reply('未发起新任务。');
+      if(decision.operation==='ask')return reply(question);
+      if(decision.operation==='view')return show(subject(t),decision.ids||[],t);
+      if(['preview','combined'].includes(decision.operation)){
+        const spec=D.parse(decision.text,cast);
+        if(decision.ids){spec.all=false;spec.ids=decision.ids;spec.issues=spec.issues.filter(x=>!x.includes('指定单人'))}
+        if(!spec.ids.length||spec.issues.length)return reply(question);
+        h.preview(ctx,cfg,p,spec);
+        if(decision.operation==='combined')return show('character',spec.ids);
+        return inspect();
+      }
       if(/^(只补缺失的|只补缺|只补缺图)$/.test(t)){
         const ids=cast.filter(c=>!media(api,ctx,p.assets.character.find(a=>a.groupKey===c.slug)?.url)).map(c=>c.slug);
         if(!ids.length)return reply('基础照都已存在。要检查哪种造型？');
@@ -223,7 +290,7 @@ module.exports=function createDialog(api,h){
       if(!combined&&mode==='plan'&&!/不是|改口|说错|而是|然后|接着|他们|她们|刚才|那几个|上一个|那张/.test(t))return null;
       if(!combined&&!/刚才|那几个|上一个|那张|他们|她们|不是|改口|说错|而是|然后|接着/.test(t))return null;
       const v=await infer(api,ctx,h.textProfile(ctx,cfg),t,cast,m.focus);
-      if(!v||stamp()!==version||ctx.db.data.dramaSessions[106]!==sess||sess.projectId!==p.id)return reply(question);
+      if(!v||stamp()!==version||!Object.values(ctx.db.data.dramaSessions).includes(sess)||sess.projectId!==p.id)return reply(question);
       const ids=cast.filter(c=>v.targets.includes(c.name)).map(c=>c.slug);
       if(v.intent==='progress')return inspect();
       if(v.intent==='view')return show('character',ids);

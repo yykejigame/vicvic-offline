@@ -74,7 +74,7 @@
     const running=a.state==='running',stop=['running','paused','preview','interrupted'].includes(a.state);
     const canRetry=['failed','interrupted','cancelled'].includes(a.state);
     const actions=[
-      a.state==='preview'&&btn('confirm',a.waiting?'确认整批 · '+a.waiting+' 项待执行，可能消耗额度':'确认核对 · 不生成','','primary',dirty||!!a.pending),
+      a.state==='preview'&&btn('confirm',a.waiting?'确认整批 · '+a.waiting+' 项待执行，可能消耗额度':'确认核对 · 不生成','','primary',dirty||!!a.pending||!!data.plan.modelChanged),
       running&&btn('pause','暂停'),['paused','interrupted'].includes(a.state)&&btn('resume','继续'),
       canRetry && a.failed &&btn('retry','重试全部失败项'),stop&&btn('cancel','取消未执行项','','warn')
     ].filter(Boolean).join('');
@@ -127,8 +127,14 @@
       btn('bind','绑定选中人物',String(i))+'</div>').join('')||'<p>暂无分镜。</p>');
   }
   function draw(partial=false) {
+    if(window.VicContinue&&!$('#continue')){
+      const next=document.createElement('button');
+      next.id='continue';next.textContent='在对话中继续';
+      next.onclick=()=>{if(!busy&&(!dirty||confirm('放弃未保存的修改并继续？')))window.VicContinue(data.projectId,data.episode||1)};
+      $('#title').after(next);
+    }
     $('#title').textContent='角色资产 · '+data.title;
-    $('#summary').innerHTML=text(data.description);
+    $('#summary').innerHTML=text((data.plan?.modelChanged?'项目模型已变化，请重新计算并预览。':'')+data.description);
     if(!person()) focus=data.characters[0]?.slug;
     people();
     if(partial){
@@ -141,7 +147,7 @@
     if($('#batch')) $('#batch').innerHTML=batch();
   }
   async function request(body) {
-    const resp=await fetch(base()+'/drama/roles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const resp=await fetch(base()+'/drama/roles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...window.VicScope,...body})});
     const j=await resp.json();
     if(j.type!=='success') throw Error(j.msg||'请求失败');
     return j.obj;
