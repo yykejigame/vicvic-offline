@@ -20,9 +20,9 @@
     characters: '查看角色图',
     scenes: '查看场景设定',
     shots: '查看分镜和关键帧',
-    video: '查看视频进度',
-    cut: '查看成片状态',
-    cover: '查看封面状态',
+    video: '查看视频',
+    cut: '查看成片',
+    cover: '查看封面',
   };
 
   const STEP_PROGRESS_LABELS = {
@@ -424,7 +424,7 @@
   let lastFetchAt = 0;
   let inFlight = false;
   let wasDramaActive = false;
-  let lastSendClickAt = 0;
+  let lastSendClickAt = 0, lastCommand = '';
   let menuEl = null;
   let menuRole = null;
 
@@ -755,7 +755,8 @@
     if (!cmd) return false;
 
     const now = Date.now();
-    if (now - lastSendClickAt < CLICK_DEBOUNCE_MS) return false;
+    if (now - lastSendClickAt < CLICK_DEBOUNCE_MS && cmd === lastCommand) return false;
+    lastCommand = cmd;
     lastSendClickAt = now;
 
     const inputEl = findChatInput();
@@ -807,6 +808,20 @@
     return true;
   }
 
+  let pendingAction;
+  window.VicDialogEnvelope = function(text) {
+    const action = pendingAction;
+    pendingAction = null;
+    if (action && action.text === text && Date.now() < action.until) return action.value;
+    return {v:1,type:'input'};
+  };
+  window.VicDialogSend = function(cmd, value) {
+    const input=findChatInput();
+    if (!input || input.value.trim() || findSendButton(input).isStreaming) return false;
+    if (!sendChatCommand(cmd)) return false;
+    pendingAction = {text:cmd,until:Date.now()+1000,value};
+    return true;
+  };
   // Delegated click handler on the 9-step bar
   bar.addEventListener('click', function (ev) {
     const target = ev.target;
@@ -818,7 +833,7 @@
     const stepKey = stepEl.getAttribute('data-step-key');
     const cmd = getStepCommand(stepKey);
     if (!cmd) return;
-    const sent = sendChatCommand(cmd);
+    const sent = window.VicDialogSend(cmd,{v:1,type:'view',step:stepKey,projectId:uiState?.projectId});
     if (sent) {
       stepEl.classList.add('just-clicked');
       setTimeout(function () {

@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
-const BUILD='roles-3.1';
+const BUILD='dialog-4.0-025016';
 const assert=(b,msg)=>{if(!b) throw new Error(msg);};
 const openState=s=>['running','paused','interrupted','cancelling'].includes(s);
 const done=s=>['success','reuse'].includes(s);
@@ -206,7 +206,7 @@ function create(api) {
   function checkIdle(p){
     assert(!p.generating && ![p.studio.plan,p.studio.book].some(q=>q && (openState(q.state)||live.has(q))),'仍有任务，请先完成或取消');
   }
-  function preview(ctx,cfg,p,input,internal=false) {
+  function preview(ctx,cfg,p,input,internal=false,modelKey=null) {
     const s=access(ctx,p);
     if(!internal) checkIdle(p);
     const spec={all:input.all===true,ids:list(input.ids),mode:input.mode==='redraw'?'redraw':'fill',
@@ -217,7 +217,7 @@ function create(api) {
     const people=active(p).filter(c=>spec.all||spec.ids.includes(c.slug));
     if(!people.length || (!spec.all && people.length!==spec.ids.length)) issues.push('请核对目标角色');
     if(spec.pairs.some(x=>x.slug && !people.some(c=>c.slug===x.slug))) issues.push('配对含未选角色');
-    const image=profile(ctx,cfg), model=configHash(image),jobs=[];
+    const image=modelKey?api.resolveImageProfile(cfg,modelKey):profile(ctx,cfg), model=configHash(image),jobs=[];
     const canRef=referenceMode(image);
     for(const c of people){
       if(c.review) issues.push(c.name+' 待核对身份');
@@ -249,7 +249,7 @@ function create(api) {
     if(jobs.some(j=>!done(j.status))&&!api.profileReady(image)) issues.push('请配置图片模型');
     assert(new Set(jobs.map(j=>j.key)).size===jobs.length,'组合重复');
     const plan=s.plan={id:id(),projectId:p.id,state:'preview',snapshot:snapshot(p,image),createdAt:Date.now(),
-      model,modelName:image.model,spec,people:people.length,issues:unique(issues),jobs};
+      modelKey,model,modelName:image.model,spec,people:people.length,issues:unique(issues),jobs};
     save(ctx,p);
     return plan;
   }
@@ -291,15 +291,15 @@ function create(api) {
     j.status='success';
     save(ctx,p,true);
   }
-  function run(ctx,cfg,p,plan) {
+  function run(ctx,cfg,p,plan,only) {
     if(live.has(plan)) return;
     live.add(plan);
-    const image=profile(ctx,cfg);
+    const image=plan.modelKey?api.resolveImageProfile(cfg,plan.modelKey):profile(ctx,cfg);
     plan.state='running';
     save(ctx,p);
     const worker=async()=>{
       while(plan.state==='running'){
-        const j=plan.jobs.find(x=>x.status==='waiting' && (!x.depends ||
+        const j=plan.jobs.find(x=>x.status==='waiting' && (!only||only.has(x.key)) && (!x.depends ||
           !['waiting','running'].includes(plan.jobs.find(b=>b.key===x.depends)?.status)));
         if(!j) return;
         j.status='running';j.error='';j.attempts++;save(ctx,p);
@@ -329,6 +329,9 @@ function create(api) {
     const plan=access(ctx,p).plan;
     assert(plan && b.planId===plan.id && b.projectId===plan.projectId,'计划已失效，请重新预览');
     if(b.action==='confirm' && plan.state!=='preview') return;
+    if(b.action==='confirm' && Date.now()-plan.createdAt>24*3600000){
+      plan.state='expired';save(ctx,p);throw Error('预览已过期，请重新核对');
+    }
     if(b.action==='pause'||b.action==='cancel'){
       const cancel=b.action==='cancel';
       if(!openState(plan.state) && !(cancel && plan.state==='preview')) return;
@@ -340,14 +343,16 @@ function create(api) {
     }
     assert(!p.generating && !live.has(plan),'请等待在途任务结束');
     assert(!plan.issues.length,'请先解决待确认项并重新预览');
-    if(plan.snapshot!==snapshot(p,profile(ctx,cfg)) || plan.jobs.some(j=>j.status==='reuse' && !available(ctx,current(slot(p,j.key))))){
+    if(plan.snapshot!==snapshot(p,plan.modelKey?api.resolveImageProfile(cfg,plan.modelKey):profile(ctx,cfg)) || plan.jobs.some(j=>j.status==='reuse' && !available(ctx,current(slot(p,j.key))))){
       plan.state='expired';save(ctx,p);throw Error('输入、模型或引用版本已变化，请重新预览');
     }
     if(b.action==='resume') assert(['paused','interrupted'].includes(plan.state),'该批次未暂停');
     else if(b.action==='retry'){
       assert(['failed','interrupted','cancelled'].includes(plan.state),'当前没有可重试的失败任务');
-      for(const j of plan.jobs) if(j.status==='failed' && (!b.key || j.key===b.key)) j.status='waiting';
-      assert(plan.jobs.some(j=>j.status==='waiting'),'未找到失败项');
+      const only=new Set(plan.jobs.filter(j=>j.status==='failed' && (!b.key || j.key===b.key)).map(j=>j.key));
+      assert(only.size,'未找到失败项');
+      for(const j of plan.jobs) if(only.has(j.key)) j.status='waiting';
+      return run(ctx,cfg,p,plan,only);
     } else assert(b.action==='confirm' && plan.state==='preview','请先预览');
     return run(ctx,cfg,p,plan);
   }
@@ -504,13 +509,7 @@ function create(api) {
   }
   async function planText(ctx,cfg,p,t){
     const roster=active(p);
-    const rev=p.studio.rev;
-    let hint=null;
-    if(api.profileReady(textProfile(ctx,cfg))){
-      try {hint=await ask(ctx,cfg,D.askIntent(t,roster),15000);} catch {}
-    }
-    assert(rev===p.studio.rev,'名单已更新，请重新规划');
-    const spec=D.parse(t,roster,hint);
+    const spec=D.parse(t,roster);
     if(t==='重试失败角色图'){
       spec.all=false;spec.ids=roster.filter(c=>!available(ctx,anchor(p,c))).map(c=>c.slug);
       if(!spec.ids.length) spec.issues.push('基础照无缺失，无需重试');
@@ -538,17 +537,37 @@ function create(api) {
     if(confirm || openState(plan?.state)) options.push('取消角色计划');
     return api.buildDramaReply({text,choice:{question:'本次操作不改变短剧步骤',options},dramaCard:api.buildDramaCardMeta(p,'character',1)});
   }
-  async function chat(ctx,cfg,sess,t){
+  const dialog=require('./dialog')(api,{preview,execute,summary,referenceMode,configHash,textProfile,label});
+  async function chat(ctx,cfg,sess,t,envelope){
+    const invalid=()=>api.buildDramaReply({text:'操作已失效，请重新查看当前项目。'});
+    if(envelope){
+      if(envelope.v!==1 || !['input','view','action'].includes(envelope.type))return invalid();
+      if(envelope.type!=='input'&&(!sess?.projectId||sess.projectId!==envelope.projectId))return invalid();
+      if(envelope.type==='action'){
+        if(!/^[0-9a-f-]{36}$/.test(envelope.token)||!sess.dialog?.actions?.some(a=>a.token===envelope.token&&a.label===t))return invalid();
+        t+=' · '+envelope.token;
+      }
+      if(envelope.type==='view'){
+        const commands={story:'查看故事大纲',script:'查看分集剧本',style:'查看画风设定',characters:'查看角色图',scenes:'查看场景设定',shots:'查看分镜和关键帧',video:'查看视频',cut:'查看成片',cover:'查看封面'};
+        if(!Object.hasOwn(commands,envelope.step)||t!==commands[envelope.step])return invalid();
+      }
+    }
+    const decision=await dialog(ctx,cfg,sess,t);
+    if(decision)return decision;
     const p0=ctx.db.data.dramas[sess?.projectId];
     let mode=D.action(t,p0||sess?.plan);
     if(!mode && (p0?.studio?.plan?.state==='preview'||p0?.studio?.book?.state==='running'||sess?.autoProject) && /^(确定|确认|好|好的|可以|是的)[！。!]*$/.test(t)) mode='view';
+    if(envelope && !mode && sess?.plan && /^(重绘角色：|生成角色定妆照)/.test(t))mode='plan';
     if(!mode) return null;
     if(!sess?.plan && (t.length>180 || /^《|^第[\d一二三四五六七八九十]+章/.test(t))) return null;
     if(!sess?.plan) return api.buildDramaReply({text:'请先导入原文或创建短剧，再打开角色库。'});
     const p=p0||api.ensureDramaProjectForSession(ctx.db,cfg,sess);
     const isLegacy=sess.stage==='characters' && !p.studio?.plan && !p.studio?.book &&
       (t==='生成角色定妆照'||(/^(?:重绘角色：)/.test(t) && active(p).filter(c=>t==='重绘角色：'+c.name).length===1));
-    if(isLegacy) return null;
+    if(isLegacy && !envelope) return null;
+    if(envelope && mode==='plan' && !D.parse(t,active(p)).ids.length && t!=='重试失败角色图')
+      return api.buildDramaReply({text:'要为哪位角色预览，还是选择全员？'});
+    if(envelope && (mode==='confirm'||/^(继续角色|重试角色|重试失败角色图)/.test(t)&&p.studio?.plan))return dialog(ctx,cfg,sess,'查看角色计划');
     const s=access(ctx,p);
     try{
       if(mode==='view' && !/计划|批次|提取|重绘|重画/.test(t)){
@@ -559,6 +578,7 @@ function create(api) {
         if(/生成|重绘|重画|补图/.test(t) && s.book.state==='running') s.book.after=t;
       }else if(mode==='plan') {
         await planText(ctx,cfg,p,t);
+        return dialog(ctx,cfg,sess,'查看角色计划');
       }else if(mode==='confirm'){
         execute(ctx,cfg,p,{action:'confirm',planId:t.split(/[：:]/)[1],projectId:p.id});
       }else if(mode==='control'||mode==='cancel'){

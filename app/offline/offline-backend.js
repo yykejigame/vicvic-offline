@@ -13,7 +13,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const roleStudio = require('./role-studio').create({
-  resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
+  getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
   getDramaPrefs, generateImage, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
   ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
 });
@@ -192,6 +192,8 @@ function loadConfigFile(configPath) {
   // never send a second image request as an implicit fallback.
   if (raw?.image && !raw.image.editMode && !raw.image.editPath && isLoopbackUrl(raw.image.baseUrl))
     merged.image.editMode = 'json';
+  if (raw?.image?.bodyTemplate && !Object.keys(raw.image.bodyTemplate).length)
+    merged.image.supportsReference=false;
   return merged;
 }
 
@@ -2688,6 +2690,14 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
       const effectiveRef = o.noReference ? null : refEntry.ref;
       const clampedSec = clampVideoDuration(shot.durationSec, videoProfile);
       try {
+        if(effectiveRef){
+          const check=buildVideoRequestPayload(videoProfile,{prompt:shot.videoPrompt,ratio,resolution,duration:clampedSec},effectiveRef,{});
+          const openAI=!videoProfile.bodyTemplate && /^(openai|sora|openai-video)$/i.test(videoProfile.provider);
+          const encoded=JSON.stringify(check.body);
+          const carriesImage=['imageUrl','imageBase64','imageDataUrl'].some(k=>check.tplVars[k]&&encoded.includes(check.tplVars[k]));
+          if(check.sanitized.degraded || (!openAI&&!carriesImage) || videoProfile.supportsImageToVideo===false)
+            throw Error('当前视频模型无法接收该首帧，请选择兼容模型后重试');
+        }
         const out = await generateVideo(
           ctx,
           cfgVideo,
@@ -5312,7 +5322,7 @@ function createServer(options) {
             }
           } else if (slug === 'drama') {
             const confirmMode = cfg.drama && (String(cfg.drama.mode || '').toLowerCase() === 'confirm' || cfg.drama.confirmSteps === true);
-            const roleReply = await roleStudio.chat(ctx,cfg,db.data.dramaSessions[agentId],message.trim());
+            const roleReply = await roleStudio.chat(ctx,cfg,db.data.dramaSessions[agentId],message.trim(),body.dialog);
             if (roleReply) {
               assistantMsg = roleReply;
             } else if (!confirmMode) {

@@ -13,7 +13,7 @@ def backend(s):
     if "const roleStudio = require('./role-studio')" in s:
         return s
     s=swap(s,'const DEFAULT_CONFIG = {',"""const roleStudio = require('./role-studio').create({
-  resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
+  getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
   getDramaPrefs, generateImage, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
   ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
 });
@@ -103,7 +103,7 @@ function createDefaultConfig""")
            """        const roleBusy = roleStudio.summary(project)?.busy;
         const generating = !!(project?.generating || roleBusy);
         const generatingStep = roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';""",2)
-    s=swap(s,"            if (!confirmMode) {","""            const roleReply = await roleStudio.chat(ctx,cfg,db.data.dramaSessions[agentId],message.trim());
+    s=swap(s,"            if (!confirmMode) {","""            const roleReply = await roleStudio.chat(ctx,cfg,db.data.dramaSessions[agentId],message.trim(),body.dialog);
             if (roleReply) {
               assistantMsg = roleReply;
             } else if (!confirmMode) {""")
@@ -159,6 +159,15 @@ def workspace(app):
     tag='    <script src="./assets/role-studio-ui.js"></script>'
     s=html.read_text()
     if tag not in s: html.write_text(swap(s,anchor,tag+'\n'+anchor))
+    results='    <script src="./assets/dialog-ui.js"></script>'
+    if results not in html.read_text(): html.write_text(swap(html.read_text(),tag,results+'\n'+tag))
+    for name,marker,old,new in [
+        ('attribution-DRj9XdQa.js','window.VicDialogEnvelope','{agentId:e,message:t,reference:n,','{agentId:e,message:t,...(String(e)==="106"&&window.VicDialogEnvelope?{dialog:window.VicDialogEnvelope(t)}:{}),reference:n,'),
+        ('attribution-DRj9XdQa.js','results:t.results','return{projectId:t.projectId,title:t.title,coverUrl:typeof t.coverUrl','return{results:t.results,projectId:t.projectId,title:t.title,coverUrl:typeof t.coverUrl'),
+        ('InputArea-BuA69N1B.js','window.VicResults','function Hc({card:e}){','function Hc({card:e}){if(e.results&&window.VicResults)return (0,q.jsx)("div",{ref:n=>window.VicResults(n,e),"data-testid":"dialog-results"});return (0,q.jsx)(VicLegacyCard,{card:e})}function VicLegacyCard({card:e}){')
+    ]:
+        file=assets/name
+        if marker not in file.read_text(): file.write_text(swap(file.read_text(),old,new))
     detail=assets/'DramaProjectView-C759JH_J.js'
     s=detail.read_text()
     anchor='r>0&&(0,F.jsx)(' + chr(96) + 'span' + chr(96) + ',{children:n(' + chr(96) + 'workspace.drama.characters'

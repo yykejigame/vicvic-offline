@@ -74,7 +74,7 @@
     const running=a.state==='running',stop=['running','paused','preview','interrupted'].includes(a.state);
     const canRetry=['failed','interrupted','cancelled'].includes(a.state);
     const actions=[
-      a.state==='preview'&&btn('confirm',a.waiting?'确认整批 · '+a.waiting+' 项待执行':'确认核对 · 不生成','','primary',dirty||!!a.pending),
+      a.state==='preview'&&btn('confirm',a.waiting?'确认整批 · '+a.waiting+' 项待执行，可能消耗额度':'确认核对 · 不生成','','primary',dirty||!!a.pending),
       running&&btn('pause','暂停'),['paused','interrupted'].includes(a.state)&&btn('resume','继续'),
       canRetry && a.failed &&btn('retry','重试全部失败项'),stop&&btn('cancel','取消未执行项','','warn')
     ].filter(Boolean).join('');

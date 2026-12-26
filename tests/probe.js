@@ -1,0 +1,27 @@
+const fs=require('fs'),path=require('path'),os=require('os'),assert=require('assert/strict');
+const B=require(path.resolve(process.argv[2],'offline-backend'));
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'dialog-'));
+let backend,calls=0;
+const local=fetch;
+global.fetch=(u,o)=>{if(!backend||new URL(u).origin!==backend.ctx.baseUrl){calls++;throw Error('no network')}return local(u,o)};
+(async()=>{
+ const configPath=path.join(tmp,'config.json');
+ const cfg={drama:{mode:'confirm'},image:{model:'stub',supportsReference:false}};
+ fs.writeFileSync(configPath,JSON.stringify(cfg));
+ backend=await B.startOfflineBackend({configPath,userDataDir:tmp,port:0});
+ const {db,baseUrl,mediaDir}=backend.ctx;
+ const plan=B.normalizeDramaPlan({title:'合成项目',characters:['云甲','云乙','云丙'].map(name=>({name}))},'标题',1);
+ const p=B.createDramaProject(cfg,plan,'');
+ db.data.dramas[p.id]=p;
+ const sess=db.data.dramaSessions[106]={stage:'cover',plan,projectId:p.id};
+ p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(mediaDir,i+'.png'),'synthetic');a.url=baseUrl+'/media/'+i+'.png';a.status='ready'});
+ const post=async(url,b)=>{const r=await fetch(baseUrl+url,{method:'POST',body:JSON.stringify(b),headers:{'Content-Type':'application/json'}});assert.equal(r.status,200);return (await r.json()).obj};
+ const state=await post('/drama/roles',{projectId:p.id,action:'open'});
+ await post('/drama/roles',{action:'preview',rev:state.rev,projectId:p.id,spec:{all:true,outfits:['西装']}});
+ const before=JSON.stringify(p);
+ const {message:m}=await post('/agent/chat',{agentId:106,message:'查看角色图'});
+ const n=m.meta.dramaCard?.results?.items.length||0;
+ console.log('HTTP=200 stage='+sess.stage+' pending='+p.studio.plan.jobs.length+' firstCards='+n+' statusFirst='+m.content.includes('定妆照状态')+' external='+calls);
+ assert.equal(JSON.stringify(p),before);assert.equal(calls,0);assert.equal(p.studio.plan.jobs.length,3);
+ assert.equal(n,process.argv[3]==='old'?0:3);
+})().finally(async()=>{if(backend)await backend.close();fs.rmSync(tmp,{recursive:true,force:true})});
