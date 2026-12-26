@@ -21,6 +21,7 @@ global.fetch=async(u,o)=>{
  const {db,baseUrl,mediaDir}=backend.ctx;
  const plan=B.normalizeDramaPlan({title:'合成项目',characters:['云甲','云乙','云丙'].map(name=>({name}))},'标题',1);
  const p=B.createDramaProject(cfg,plan,'');
+    p.docs.script=[{episode:1,status:'ready',content:p.characters.map(c=>c.name+'：合成对白').join('\n')}];
  db.data.dramas[p.id]=p;
  p.sourceText='合成原著';
  p.assets.image=[0,1].map(i=>({status:'ready',groupKey:p.shots[i]?.id,url:baseUrl+'/media/'+i+'.png'}));

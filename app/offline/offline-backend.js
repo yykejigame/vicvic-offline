@@ -2286,166 +2286,9 @@ function ensureDramaProjectForSession(db, cfg, sess) {
   return existing;
 }
 
-async function generateDramaCharacters(ctxOrCfg, cfgOrProject, projectOrOpts, maybeOpts) {
-  let ctx = ctxOrCfg;
-  let cfg = cfgOrProject;
-  let project = projectOrOpts;
-  let opts = maybeOpts || {};
-  if (!(ctxOrCfg && ctxOrCfg.db && ctxOrCfg.mediaDir)) {
-    // Support 3-arg form: generateDramaCharacters(cfg, project, opts)
-    cfg = ctxOrCfg;
-    project = cfgOrProject;
-    opts = projectOrOpts || {};
-    ctx = opts.ctx || { db: { data: {}, save() {} }, mediaDir: '', baseUrl: '' };
-  }
-  if (!project) return { generated: [], skipped: [], failed: [], total: 0, readyCount: 0, notFound: true };
-  const db = ctx.db;
-  const o = opts || {};
-  const manageGen = o.manageGenerating !== false;
-  const save = () => {
-    project.updatedAt = Date.now();
-    syncDramaSections(project);
-    db.save();
-  };
-  if (!project.assets) project.assets = { character: [], image: [], clip: [], cut: [] };
-  if (!Array.isArray(project.assets.character)) project.assets.character = [];
-  if (!Array.isArray(project.recentErrors)) project.recentErrors = [];
-
-  const prefs = getDramaPrefs(db, cfg);
-  const imageProfile = resolveImageProfile(cfg, o.imageModelKey || prefs.imageModelKey);
-  const cfgImage = { ...cfg, image: imageProfile };
-  const imageReady = profileReady(imageProfile);
-
-  const allChars = Array.isArray(project.characters) && project.characters.length
-    ? project.characters.filter(c => !c.mergedInto)
-    : project.assets.character.map((a) => ({
-        slug: a.groupKey,
-        name: a.title || (a.meta && a.meta.name) || '角色',
-        bio: (a.meta && a.meta.bio) || '',
-        appearance: (a.meta && a.meta.prompt) || a.title || '',
-      }));
-
-  const targetName = String(o.targetName || o.name || '').trim();
-  const targetGroupKey = String(o.groupKey || '').trim();
-  const isTargeted = Boolean(targetName || targetGroupKey);
-  const force = isTargeted ? o.force !== false : o.force === true;
-
-  const targets = isTargeted
-    ? allChars.filter((c) => {
-        if (targetGroupKey && c.slug === targetGroupKey) return true;
-        if (targetName) {
-          const cn = String(c.name || '').trim();
-          return cn === targetName;
-        }
-        return false;
-      })
-    : allChars;
-
-  if (isTargeted && targets.length !== 1) {
-    return {
-      generated: [],
-      skipped: [],
-      failed: [],
-      total: allChars.length,
-      readyCount: project.assets.character.filter((a) => a && a.url && a.status !== 'failed').length,
-      notFound: true,
-    };
-  }
-
-  const generated = [];
-  const skipped = [];
-  const failed = [];
-
-  if (manageGen) {
-    project.generating = true;
-    project.generatingStep = 'characters';
-    save();
-  }
-
-  try {
-    for (const c of targets) {
-      let asset = project.assets.character.find((a) => a && a.groupKey === c.slug);
-      if (!asset) {
-        asset = {
-          id: project.id + '-char-' + c.slug,
-          section: 'character',
-          groupKey: c.slug,
-          title: c.name,
-          url: '',
-          thumbUrl: '',
-          width: 1024,
-          height: 1024,
-          status: 'pending',
-          errorMsg: '',
-          episode: 1,
-          meta: { view: 'front', name: c.name, bio: c.bio, prompt: c.appearance },
-        };
-        project.assets.character.push(asset);
-      }
-
-      if (!force && asset.url && asset.status === 'ready') {
-        skipped.push({ slug: c.slug, name: c.name, url: asset.url });
-        continue;
-      }
-
-      if (!imageReady) {
-        const msg = '图片模型未配置或不可用';
-        if (!asset.url) asset.status = 'failed';
-        asset.errorMsg = msg;
-        recordDramaError(project, 'characters', asset.id, msg);
-        failed.push({ slug: c.slug, name: c.name, error: msg });
-        save();
-        continue;
-      }
-
-      try {
-        const prompt =
-          '角色定妆照，' + c.name + '，' + (c.appearance || c.name) + '。' +
-          (project.settings && project.settings.style ? project.settings.style + '。' : '') +
-          '竖屏短剧人物设定图，半身，干净背景，高清细腻';
-        const ref = roleStudio.legacyReference(ctx,project,c,cfgImage);
-        const out = await generateImage(ctx, cfgImage, prompt, ref, AbortSignal.timeout(120000));
-        const saved = saveMedia(ctx, out.buffer, out.mime, 'drama-char');
-        roleStudio.capture(ctx, project, c, saved, out, ref, cfgImage);
-        asset = project.assets.character.find(a=>a.groupKey===c.slug);
-        asset.url = saved.url;
-        asset.thumbUrl = saved.url;
-        asset.mimeType = saved.mime;
-        asset.remoteUrl = out.remoteUrl || '';
-        asset.status = 'ready';
-        asset.errorMsg = '';
-        if (!project.coverUrl) {
-          project.coverUrl = saved.url;
-          project.coverThumbUrl = saved.url;
-        }
-        generated.push({ slug: c.slug, name: c.name, url: saved.url });
-        save();
-      } catch (e) {
-        const errMsg = e && e.message ? e.message : String(e);
-        console.log('drama character image failed:', errMsg);
-        if (!asset.url) asset.status = 'failed';
-        asset.errorMsg = errMsg;
-        recordDramaError(project, 'characters', asset.id, errMsg);
-        failed.push({ slug: c.slug, name: c.name, error: errMsg });
-        save();
-      }
-    }
-  } finally {
-    if (manageGen) {
-      project.generating = false;
-      project.generatingStep = '';
-      save();
-    }
-  }
-
-  return {
-    generated,
-    skipped,
-    failed,
-    total: allChars.length,
-    readyCount: project.assets.character.filter((a) => a && a.url && a.status !== 'failed').length,
-    notFound: false,
-  };
+async function generateDramaCharacters() {
+  // Compatibility entry point: no direct image generation from legacy callers.
+  throw Error('请使用角色库 → 按本集重算预览，核对预算后确认本批');
 }
 
 async function generateSingleDramaKeyframe(ctx, cfg, project, targetQuery) {
@@ -2553,17 +2396,6 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
   save();
 
   try {
-    // 1) character portraits (reuse already-ready portraits from Step 4 unless forceCharacters)
-    if (!o.onlyFailedVideo && !o.onlyVideo && !project.studio?.book && !project.studio?.plan) {
-      project.generatingStep = 'characters';
-      save();
-      await generateDramaCharacters(ctx, cfg, project, {
-        force: !!o.forceCharacters,
-        imageModelKey: o.imageModelKey || prefs.imageModelKey,
-        manageGenerating: false,
-      });
-    }
-
     // 2) keyframes + video clips
     const ratio = (cfg.drama && cfg.drama.ratio) || '9:16';
     const resolution = (cfg.drama && cfg.drama.resolution) || '720p';
@@ -4070,7 +3902,7 @@ function getDramaPrefs(db, cfg) {
   const project=Scope.current()?.p;
   const cur = {...(project?.modelPrefs || (db && db.data && isObject(db.data.dramaPrefs) ? db.data.dramaPrefs : {}))};
   const old=project?.studio?.plan;
-  if(old&&!project.modelPrefs){
+  if(require('./casting').valid(old)&&!project.modelPrefs){
     const candidates=opts.image.filter(o=>resolveImageProfile(cfg,o.key).model===old.modelName);
     if(old.modelKey||candidates.length===1)cur.imageModelKey=old.modelKey||candidates[0].key;
   }
@@ -4970,7 +4802,7 @@ function createServer(options) {
           if(scope.p){
             scope.p.modelPrefs=cur;
             const q=scope.p.studio?.plan;
-            if(q?.state==='preview'&&(previous!==cur.imageModelKey||q.modelKey&&q.modelKey!==cur.imageModelKey||q.modelName!==resolveImageProfile(cfg,cur.imageModelKey).model)){
+            if(require('./casting').valid(q)&&q.state==='preview'&&(previous!==cur.imageModelKey||q.modelKey&&q.modelKey!==cur.imageModelKey||q.modelName!==resolveImageProfile(cfg,cur.imageModelKey).model)){
               q.modelChanged=true;
               if(Scope.dialog(scope.sess))Scope.dialog(scope.sess).actions=[];
             }

@@ -130,13 +130,15 @@ module.exports=function createDialog(api,h){
         return api.buildDramaReply({text:'还没有可查看的'+subjects[kind]+'。可在对应步骤核对素材。',choice:{question:'查看其他内容',options:['查看角色计划','查看故事大纲']}});
       }
       const current=p.studio?.plan;
-      const waiting=kind==='character'&&current?.state==='preview'?current.jobs.filter(j=>j.look&&j.status==='waiting').length:0;
+      const waiting=require('./casting').valid(current)&&kind==='character'&&current?.state==='preview'?current.jobs.filter(j=>j.look&&j.status==='waiting').length:0;
       if(kind==='character'&&current)button('查看角色计划','inspect');
       const label=waiting?'另有 '+waiting+' 项新增造型未执行。模型 '+current.modelName+'，共 '+current.jobs.length+' 项。':'';
       return rich(rows,label,kind,waiting?[...current.issues,...current.jobs.map(j=>j.name+' · '+h.label(j.look))].join('\n'):'');
     }
     function inspect(){
       const plan=p.studio?.plan;
+      if(plan&&!require('./casting').valid(plan))return reply('旧预览只读，执行授权已作废。角色库 → 按本集重算预览。');
+      if(plan&&plan.episode!==ep)return reply('当前计划属于其他集，请在角色库按本集重算。');
       if(!plan)return reply('没有角色计划。可在角色库选择人物与造型。');
       const stats=h.summary(p),a=stats.plan;
       const names=unique(plan.jobs.map(j=>j.name));
@@ -157,7 +159,7 @@ module.exports=function createDialog(api,h){
         if(plan.modelChanged||plan.boot!==require('./project-scope').boot||plan.owner&&plan.owner!==owner?.w||
            plan.epoch!==owner?.active?.epoch){
           button('按所选模型重新计算并预览','model',api.getDramaPrefs(ctx.db,cfg).imageModelKey);
-        }else if(!plan.issues.length&&n)button('确认执行 '+n+' 项','confirm');
+        }else if(!plan.issues.length&&n&&plan.batches===1)button('确认执行 '+n+' 项','confirm');
         if(plan.spec.wardrobe||plan.issues.some(x=>/参考图|参考素材|图片模型/.test(x))){
           for(const opt of api.getDramaModelOptions(cfg).image){
             const model=api.resolveImageProfile(cfg,opt.key);
@@ -182,6 +184,8 @@ module.exports=function createDialog(api,h){
         button('用现有角色重新预览','edit');
         button('先补全全书人物','expand');
       }
+      if(plan.batches>1)note+=' 共 '+plan.total+' 项，请在角色库拆分小批、二次核对。';
+      note+=' 本批预计调用 '+plan.calls+' 次，成本未知。';
       return rich([],note,'character',details);
     }
     try{
@@ -213,7 +217,7 @@ module.exports=function createDialog(api,h){
         }
         if(a.action==='model'){
           if(!q||q.state!=='preview')return reply('计划已变化。');
-          const ids=unique(q.jobs.map(j=>j.slug));
+          const ids=q.spec.ids;
           if(!ids.length||ids.some(slug=>!cast.some(c=>c.slug===slug)))return reply('角色名单已变化，请核对原目标。');
           const selected=api.getDramaModelOptions(cfg).image.find(x=>x.key===a.arg);
           if(!selected)return reply('所选模型已不可用。');
@@ -259,7 +263,7 @@ module.exports=function createDialog(api,h){
       if(/^(只补缺失的|只补缺|只补缺图)$/.test(t)){
         const ids=cast.filter(c=>!media(api,ctx,p.assets.character.find(a=>a.groupKey===c.slug)?.url)).map(c=>c.slug);
         if(!ids.length)return reply('基础照都已存在。要检查哪种造型？');
-        h.preview(ctx,cfg,p,{ids,base:true,mode:'fill'});return inspect();
+        h.preview(ctx,cfg,p,{all:true,ids,base:true,mode:'fill'});return inspect();
       }
       if(q&&/^(确认|确定|可以|是的|好吧|行|好的呀|开始吧)[！。!]*$/.test(t))return inspect();
       if(q&&/^(只补失败的|只重试失败的|重试角色失败项)$/.test(t)&&!q.jobs.some(j=>j.status==='failed'))return reply('当前计划没有失败项。');

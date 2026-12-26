@@ -37,6 +37,7 @@ async function run(){
     const names=Array.from({length:n},(_,i)=>['云甲','云乙','云丙'][i]||'云'+i);
     const plan=B.normalizeDramaPlan({title:'合成项目',characters:names.map(name=>({name}))},'标题',1);
     const p=B.createDramaProject(cfg,plan,'');
+    p.docs.script=[{episode:1,status:'ready',content:p.characters.map(c=>c.name+'：合成对白').join('\n')}];
     data().dramas[p.id]=p;data().dramaSessions[106]={stage:'cover',plan,projectId:p.id};
     if(ready)p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(backend.ctx.mediaDir,i+'.png'),png);a.url=port+'/media/'+i+'.png';a.status='ready'});
     backend.ctx.db.save();return p;

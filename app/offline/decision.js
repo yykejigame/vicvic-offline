@@ -42,7 +42,7 @@ function decide(p,s,t,focus=[],ep=1){
   return result('ROUTE_EXISTING','route');
 }
 function report(p,s,kind,reason,ep){
-  const q=kind==='character'?p.studio?.plan:null;
+  const q=kind==='character'&&require('./casting').valid(p.studio?.plan)&&p.studio.plan.episode===ep?p.studio?.plan:null;
   const jobs=q?.jobs||[];
   const count=f=>jobs.filter(f).length;
   return {projectId:p.id,episode:ep,stage:s.stage,reason,operation:kind,
@@ -52,7 +52,7 @@ function report(p,s,kind,reason,ep){
     targets:[...new Set(jobs.map(j=>j.slug))],anchors:[...new Set(jobs.map(j=>j.anchorId).filter(Boolean))],
     stale:(p.shots||[]).filter(x=>x.roleStale||p.reviewShots?.[x.id]).map(x=>x.id),
     blockers:[...new Set((q?.issues||[]).map(x=>/参考图|参考素材/.test(x)?'REFERENCE':/模型/.test(x)?'MODEL':'REVIEW'))],
-    confirmation:q?.state==='preview'&&!q.issues.length&&!q.modelChanged};
+    confirmation:q?.state==='preview'&&q.batches===1&&!q.issues.length&&!q.modelChanged};
 }
 module.exports={decide,report};
 
@@ -87,7 +87,7 @@ module.exports.wardrobe=function(t,cast,prior,focus){
   if(n)outfits=[...new Set([...outfits,...defaults])].slice(0,n);
   if(!outfits.length)outfits=defaults.slice(0,/只换一|单套/.test(t)?1:2);
   const angles=spec.angles.length?spec.angles:follow?prior.angles:['正面'];
-  return {ids,outfits,angles,combine:'cross',wardrobe:true,
+  return {all:!!(spec.all||group&&!follow),ids,outfits,angles,combine:'cross',wardrobe:true,
     mode:/只补|补缺|精确补/.test(t)?'fill':follow&&!/强制|重绘/.test(t)?prior.mode:'redraw',
     note:'仅改服装与指定角度，保留脸型、人物身份和其他细节'};
 };

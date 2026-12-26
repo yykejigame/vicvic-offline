@@ -62,6 +62,7 @@ async function run() {
     const seed=(ready=true,sourceText='')=>{
       const plan=B.normalizeDramaPlan({title:'合成项目',synopsis:'合成摘要',characters:baseNames.map(name=>({name})),shots:[{title:'测试镜头',script:'云甲进门',imagePrompt:'测试画面'}]},'标题',1);
       const p=B.createDramaProject(cfg,plan,sourceText);
+    plan.episodeScript=p.characters.map(c=>c.name+'：合成对白').join('\n');p.docs.script=[{episode:1,status:'ready',content:p.characters.map(c=>c.name+'：合成对白').join('\n')}];
       if(ready) p.assets.character.forEach((a,i)=>{
         const name='anchor-'+i+'.png';
         fs.writeFileSync(path.join(backend.ctx.mediaDir,name),fake(baseNames[i]));
@@ -172,7 +173,7 @@ async function run() {
     await call('import',{text:'摘要：仅合成故事简介',complete:false});await call('scan');assert.equal(state.summary.book.complete,false);
     await call('import',{text:'第一章\n'+'字'.repeat(3000),complete:false});await call('scan');assert.equal((await wait('book')).state,'partial');
     const text='第一章\n首章标记 云甲 小甲 同名星 '+Array.from({length:10},(_,i)=>'舟'+i).join(' ')+'\n'+'春'.repeat(145000)+'故障标记\n第二章\n次章标记 小甲 同名星\n'+'夏'.repeat(156000)+'\n第三章\n末章标记 末章客 待核人\n全文完';
-    const c=state.characters[0];await call('edit',{slug:c.slug,name:c.name,appearance:'人工设定'});
+    const c=state.characters[0];await call('edit',{slug:c.slug,name:c.name,aliases:['小甲'],identity:'领航员',appearance:'人工设定'});
     await call('import',{text,complete:true});await call('scan');let b=await wait('book');
     assert(b.total>50);assert.equal(b.failed,1);assert(!b.complete);assert(b.covered<text.length);
     const old=segments;scanFail=false;await call('retryBook');b=await wait('book');
@@ -233,7 +234,7 @@ async function run() {
         await page.evaluate(u=>{window.__vicvicApiBase=u;location.hash='/chat/agent-drama';},port);
         for(const name of ['role-studio-ui.js','offline-drama-ui.js']) await page.addScriptTag({path:path.join(process.env.VV_UI,name)});
         const click=act=>page.locator('[data-act="'+act+'"]').first().click();
-        await page.locator('#vv-role-library').click();await click('dress');await click('sides');
+        await page.locator('#vv-role-library').click();await page.locator('[data-act=tab][data-key=plan]').click();await click('dress');await click('sides');
         await page.locator('#combine').selectOption('cross');await click('preview');
         await page.locator('#batch [data-act="confirm"]').waitFor();assert.equal(await page.locator('#tasks .job').count(),18);
         const calls=img.length;await click('confirm');await page.waitForFunction(()=>document.querySelector('#vv-role-host').shadowRoot.querySelector('#summary').textContent.includes('成功 18'));
