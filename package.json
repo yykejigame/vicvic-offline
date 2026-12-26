@@ -1,0 +1,11 @@
+{
+  "name": "vicvic-offline",
+  "version": "2.3.5",
+  "private": true,
+  "description": "Open-source offline / no-login / bring-your-own-API patches for VicVic desktop (short-drama generator)",
+  "license": "MIT",
+  "scripts": {
+    "build": "bash scripts/build.sh",
+    "build:x64": "ARCH=x64 bash scripts/build.sh"
+  }
+}

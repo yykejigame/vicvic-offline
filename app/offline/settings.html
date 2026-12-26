@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VicVic 第三方模型设置</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f4fb;
+        --card: #ffffff;
+        --text: #1d1930;
+        --muted: #6d6780;
+        --border: #e4def0;
+        --primary: #7c3aed;
+        --primary-weak: #f1eaff;
+        --danger: #dc2626;
+        --ok: #16a34a;
+        --input: #fbfaff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #14111f;
+          --card: #1d1930;
+          --text: #f4f1fb;
+          --muted: #a39cbb;
+          --border: #342c50;
+          --primary: #a78bfa;
+          --primary-weak: #2a2245;
+          --input: #161226;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; height: 100%; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.5;
+        overflow: hidden;
+      }
+      .wrap { height: 100%; display: flex; flex-direction: column; }
+      .scroller { flex: 1; overflow-y: auto; padding: 22px 26px 20px; }
+      header h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -0.01em; }
+      header p { margin: 0 0 18px; color: var(--muted); font-size: 12.5px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 16px 18px 14px;
+        margin-bottom: 14px;
+        box-shadow: 0 1px 2px rgba(0,0,0,.03);
+      }
+      .card h2 { font-size: 14.5px; margin: 0 0 2px; display: flex; align-items: center; gap: 8px; }
+      .card h2 .tag { font-size: 10px; font-weight: 600; color: var(--primary); background: var(--primary-weak); padding: 2px 7px; border-radius: 999px; }
+      .card .desc { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+      .grid .full { grid-column: 1 / -1; }
+      label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 500; }
+      input, select, textarea {
+        width: 100%;
+        font: inherit;
+        color: var(--text);
+        background: var(--input);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 9px;
+        outline: none;
+        transition: border-color .15s, box-shadow .15s;
+      }
+      input:focus, select:focus, textarea:focus {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+      }
+      textarea { min-height: 64px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45; }
+      details { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 10px; }
+      summary { cursor: pointer; color: var(--muted); font-size: 12px; user-select: none; }
+      details .grid { margin-top: 10px; }
+      .hint { font-size: 11px; color: var(--muted); opacity: .9; margin-top: 3px; }
+      footer {
+        display: flex; align-items: center; gap: 10px;
+        padding: 12px 26px; border-top: 1px solid var(--border);
+        background: color-mix(in srgb, var(--card) 88%, transparent);
+      }
+      .btn {
+        font: inherit; border-radius: 9px; padding: 8px 16px; cursor: pointer;
+        border: 1px solid var(--border); background: var(--card); color: var(--text);
+      }
+      .btn:hover { border-color: var(--primary); }
+      .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+      .btn.primary:hover { filter: brightness(1.07); }
+      .status { flex: 1; font-size: 12px; color: var(--muted); }
+      .status.ok { color: var(--ok); }
+      .status.err { color: var(--danger); }
+      .row-inline { display: flex; align-items: center; gap: 6px; }
+      .row-inline input[type=checkbox] { width: auto; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); word-break: break-all; }
+      .badge-provider { display: grid; grid-template-columns: 1fr; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="scroller">
+        <header>
+          <h1>VicVic 第三方模型设置</h1>
+          <p>本地离线运行，无需 VicVic 账号。填写任意第三方（OpenAI 兼容 / Anthropic / Gemini）接口即可，保存后立即生效。</p>
+        </header>
+
+        <section class="card" id="sec-text">
+          <h2>文本模型 <span class="tag">聊天 / 文本生成</span></h2>
+          <p class="desc">用于 AI 对话。内置的 GPT / Claude / Gemini 入口都会路由到这里配置的第三方文本模型（除非配置文件里定义了 <code>text.models</code> 多模型列表）。</p>
+          <div class="grid">
+            <label class="field">接口类型
+              <select data-field="text.provider">
+                <option value="openai">OpenAI 兼容 (/chat/completions)</option>
+                <option value="anthropic">Anthropic Claude 原生 (/v1/messages)</option>
+                <option value="gemini">Google Gemini 原生 (streamGenerateContent)</option>
+              </select>
+            </label>
+            <label class="field">模型名称
+              <input data-field="text.model" placeholder="例如 gpt-4o-mini / claude-sonnet-4-5 / gemini-2.5-pro" />
+            </label>
+            <label class="field full">Base URL
+              <input data-field="text.baseUrl" placeholder="例如 https://api.openai.com/v1" />
+              <span class="hint">OpenAI 兼容接口请包含 /v1（如 https://api.deepseek.com/v1）。Anthropic 填 https://api.anthropic.com 即可。</span>
+            </label>
+            <label class="field full">API Key
+              <span class="row-inline">
+                <input type="password" data-field="text.apiKey" placeholder="sk-..." autocomplete="off" />
+                <span class="row-inline" style="white-space:nowrap;font-size:11px"><input type="checkbox" onchange="toggleKey(this,'text.apiKey')" />显示</span>
+              </span>
+            </label>
+            <label class="field">最大输出 Tokens（留空用默认）
+              <input data-field="text.maxTokens" placeholder="例如 4096" />
+            </label>
+          </div>
+          <details>
+            <summary>高级选项（JSON，可选）</summary>
+            <div class="grid">
+              <label class="field">自定义请求头 Headers（JSON）
+                <textarea data-json="text.headers" placeholder='{"X-Custom": "value"}'></textarea>
+              </label>
+              <label class="field">额外请求体 Extra Body（JSON）
+                <textarea data-json="text.extraBody" placeholder='{"temperature": 0.7}'></textarea>
+              </label>
+              <label class="field full">深度思考时追加的请求体（JSON）
+                <textarea data-json="text.thinkingExtraBody" placeholder='例如 {"reasoning_effort": "high"}'></textarea>
+              </label>
+              <div class="full hint">若需为 3 个内置模型分别配置不同后端，可在配置文件里设置 <span class="mono">text.models</span> 数组，每项含 id/slug/name/provider/baseUrl/apiKey/model。</div>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="sec-image">
+          <h2>图片模型 <span class="tag">文生图 / 参考图编辑</span></h2>
+          <p class="desc">用于「图片」Agent。OpenAI 兼容模式调用 /images/generations（生成）与 /images/edits（带参考图）；Gemini 原生模式调用 generateContent。</p>
+          <div class="grid">
+            <label class="field">接口类型
+              <select data-field="image.provider">
+                <option value="openai">OpenAI 兼容 Images API</option>
+                <option value="gemini">Google Gemini 图片生成</option>
+              </select>
+            </label>
+            <label class="field">模型名称
+              <input data-field="image.model" placeholder="例如 gpt-image-1 / gemini-2.5-flash-image" />
+            </label>
+            <label class="field full">Base URL
+              <input data-field="image.baseUrl" placeholder="例如 https://api.openai.com/v1" />
+            </label>
+            <label class="field full">API Key
+              <span class="row-inline">
+                <input type="password" data-field="image.apiKey" placeholder="sk-..." autocomplete="off" />
+                <span class="row-inline" style="white-space:nowrap;font-size:11px"><input type="checkbox" onchange="toggleKey(this,'image.apiKey')" />显示</span>
+              </span>
+            </label>
+            <label class="field">默认尺寸
+              <input data-field="image.size" placeholder="1024x1024" />
+            </label>
+          </div>
+          <details>
+            <summary>高级选项（JSON，可选）</summary>
+            <div class="grid">
+              <label class="field">生成路径
+                <input data-field="image.generationPath" placeholder="/images/generations" />
+              </label>
+              <label class="field">参考图编辑路径
+                <input data-field="image.editPath" placeholder="/images/edits" />
+              </label>
+              <label class="field">自定义请求头 Headers（JSON）
+                <textarea data-json="image.headers" placeholder="{}"></textarea>
+              </label>
+              <label class="field">额外请求体 Extra Body（JSON）
+                <textarea data-json="image.extraBody" placeholder='例如 {"response_format": "b64_json"}'></textarea>
+              </label>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="sec-video">
+          <h2>视频模型 <span class="tag">文生视频 / 图生视频</span></h2>
+          <p class="desc">用于「视频」Agent。Sora 兼容模式走 /videos 提交流程；通用接口可用模板字段适配大多数第三方视频 API（支持异步任务轮询）。</p>
+          <div class="grid">
+            <label class="field">接口类型
+              <select data-field="video.provider">
+                <option value="generic">通用 JSON 接口（可配置提交 / 轮询 / 字段提取）</option>
+                <option value="openai">OpenAI Sora 兼容 (/videos)</option>
+              </select>
+            </label>
+            <label class="field">模型名称
+              <input data-field="video.model" placeholder="例如 sora-2 / veo-3 / kling-v2" />
+            </label>
+            <label class="field full">Base URL
+              <input data-field="video.baseUrl" placeholder="例如 https://api.example.com 或 https://api.openai.com/v1" />
+            </label>
+            <label class="field full">API Key
+              <span class="row-inline">
+                <input type="password" data-field="video.apiKey" placeholder="sk-..." autocomplete="off" />
+                <span class="row-inline" style="white-space:nowrap;font-size:11px"><input type="checkbox" onchange="toggleKey(this,'video.apiKey')" />显示</span>
+              </span>
+            </label>
+          </div>
+          <details open>
+            <summary>通用接口配置（仅「通用 JSON 接口」时使用）</summary>
+            <div class="grid">
+              <label class="field">提交路径 Submit Path
+                <input data-field="video.submitPath" placeholder="/v1/videos/generations" />
+              </label>
+              <label class="field">轮询路径 Poll Path（用 {id} 表示任务 ID）
+                <input data-field="video.pollPath" placeholder="/v1/videos/generations/{id}" />
+              </label>
+              <label class="field full">提交请求体模板 Submit Body（JSON，支持 {model} {prompt} {duration} {ratio} {resolution} {imageDataUrl} {imageBase64} {imageMime} {apiKey} 占位符）
+                <textarea data-json="video.submitBody" style="min-height:110px" placeholder='{"model":"{model}","prompt":"{prompt}","image_url":"{imageDataUrl}"}'></textarea>
+              </label>
+              <label class="field">自定义请求头 Headers（JSON）
+                <textarea data-json="video.headers" placeholder="{}"></textarea>
+              </label>
+              <label class="field">额外请求体 Extra Body（JSON）
+                <textarea data-json="video.extraBody" placeholder="{}"></textarea>
+              </label>
+              <label class="field">任务 ID 字段（逗号分隔，支持 a.b.0.c）
+                <input data-field="video.idFields" data-list="1" placeholder="id, task_id, data.task_id" />
+              </label>
+              <label class="field">状态字段
+                <input data-field="video.statusField" placeholder="status" />
+              </label>
+              <label class="field">成功状态值（逗号分隔）
+                <input data-field="video.successValues" data-list="1" placeholder="succeeded, success, completed, done" />
+              </label>
+              <label class="field">失败状态值（逗号分隔）
+                <input data-field="video.failedValues" data-list="1" placeholder="failed, error, canceled" />
+              </label>
+              <label class="field full">视频地址字段（逗号分隔，支持 a.b.0.c）
+                <input data-field="video.urlFields" data-list="1" placeholder="url, video_url, data.url, data.video_url" />
+              </label>
+              <label class="field">API Key 查询参数名（可选）
+                <input data-field="video.apiKeyQueryParam" placeholder="key" />
+              </label>
+              <label class="field">结果 URL 追加（可选，如 ?key={apiKey}）
+                <input data-field="video.resultUrlAppend" placeholder="" />
+              </label>
+              <label class="field">轮询间隔 ms
+                <input data-field="video.pollIntervalMs" placeholder="3000" />
+              </label>
+              <label class="field">最大等待 ms
+                <input data-field="video.maxWaitMs" placeholder="600000" />
+              </label>
+              <label class="field">提交方法
+                <select data-field="video.submitMethod"><option>POST</option><option>GET</option></select>
+              </label>
+              <label class="field">轮询方法
+                <select data-field="video.pollMethod"><option>GET</option><option>POST</option></select>
+              </label>
+            </div>
+          </details>
+        </section>
+
+        <section class="card" id="sec-drama">
+          <h2>短剧生成 <span class="tag">Drama Agent</span></h2>
+          <p class="desc">给「短剧」Agent 发送梗概后，会先用文本模型生成标题/简介/人物/剧本，再用图片模型生成定妆照与关键帧，最后用视频模型生成竖屏短剧镜头，并保存到「资源库 → 短剧」。</p>
+          <div class="grid">
+            <label class="field full">工作模式
+              <select data-field="drama.mode">
+                <option value="auto">全自动（发送梗概后直接生成项目，无需确认）</option>
+                <option value="confirm">对话分步确认（大纲 → 角色 → 分镜 → 确认后生成）</option>
+              </select>
+              <span class="hint">对话分步确认模式：发送小说/梗概后，AI 会一步一步在聊天里让你确认或修改，全部确认后才开始生成图片和视频。</span>
+            </label>
+            <label class="field">分镜数量（1-6）
+              <input data-field="drama.shots" placeholder="2" />
+            </label>
+            <label class="field">画面比例
+              <select data-field="drama.ratio">
+                <option value="9:16">9:16 竖屏（短剧）</option>
+                <option value="16:9">16:9 横屏</option>
+                <option value="1:1">1:1 方形</option>
+              </select>
+            </label>
+            <label class="field">视频分辨率
+              <select data-field="drama.resolution">
+                <option value="720p">720p</option>
+                <option value="1080p">1080p</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <p class="mono" id="configPath"></p>
+      </div>
+
+      <footer>
+        <button class="btn primary" id="saveBtn">保存配置</button>
+        <button class="btn" id="reloadBtn">重新加载</button>
+        <button class="btn" id="openCfgBtn">打开配置文件位置</button>
+        <span class="status" id="status"></span>
+      </footer>
+    </div>
+
+    <script>
+      let currentConfig = {};
+
+      function getPath(obj, path) {
+        return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+      }
+      function setPath(obj, path, value) {
+        const keys = path.split('.');
+        let cur = obj;
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (!cur[keys[i]] || typeof cur[keys[i]] !== 'object') cur[keys[i]] = {};
+          cur = cur[keys[i]];
+        }
+        cur[keys[keys.length - 1]] = value;
+      }
+      function setStatus(text, cls) {
+        const el = document.getElementById('status');
+        el.textContent = text || '';
+        el.className = 'status' + (cls ? ' ' + cls : '');
+      }
+      function toggleKey(checkbox, field) {
+        const input = document.querySelector('[data-field="' + field + '"]');
+        if (input) input.type = checkbox.checked ? 'text' : 'password';
+      }
+
+      function fillForm(cfg) {
+        currentConfig = cfg || {};
+        document.querySelectorAll('[data-field]').forEach((el) => {
+          const path = el.getAttribute('data-field');
+          const v = getPath(cfg, path);
+          if (el.getAttribute('data-list') === '1' && Array.isArray(v)) el.value = v.join(', ');
+          else el.value = v === undefined || v === null ? '' : String(v);
+        });
+        document.querySelectorAll('[data-json]').forEach((el) => {
+          const path = el.getAttribute('data-json');
+          const v = getPath(cfg, path);
+          el.value = v === undefined || v === null ? '' : JSON.stringify(v, null, 2);
+          el.dataset.invalid = '';
+        });
+      }
+
+      function parseJsonField(el, path) {
+        const raw = el.value.trim();
+        if (!raw) {
+          setPath(currentConfig, path, {});
+          el.dataset.invalid = '';
+          return true;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          setPath(currentConfig, path, parsed);
+          el.dataset.invalid = '';
+          return true;
+        } catch (e) {
+          el.dataset.invalid = '1';
+          el.style.borderColor = 'var(--danger)';
+          setStatus('JSON 格式错误：' + path + ' — ' + e.message, 'err');
+          return false;
+        }
+      }
+
+      function collectForm() {
+        const cfg = JSON.parse(JSON.stringify(currentConfig || {}));
+        document.querySelectorAll('[data-field]').forEach((el) => {
+          const path = el.getAttribute('data-field');
+          let v = el.value;
+          if (el.getAttribute('data-list') === '1') {
+            const arr = v.split(',').map((s) => s.trim()).filter(Boolean);
+            setPath(cfg, path, arr);
+            return;
+          }
+          if (path === 'text.maxTokens' || path === 'video.pollIntervalMs' || path === 'video.maxWaitMs' || path === 'drama.shots') {
+            if (v.trim() === '') setPath(cfg, path, null);
+            else {
+              const n = Number(v);
+              if (Number.isFinite(n)) setPath(cfg, path, n);
+            }
+            return;
+          }
+          setPath(cfg, path, v);
+        });
+        let okJson = true;
+        document.querySelectorAll('[data-json]').forEach((el) => {
+          const path = el.getAttribute('data-json');
+          if (!parseJsonField(el, path)) okJson = false;
+        });
+        if (!okJson) return null;
+        // clean empty strings for optional numeric fields
+        if (cfg.text && cfg.text.maxTokens == null) delete cfg.text.maxTokens;
+        return cfg;
+      }
+
+      async function load() {
+        try {
+          const data = await window.vicvicSettings.getConfig();
+          document.getElementById('configPath').textContent = '配置文件：' + (data.configPath || '');
+          fillForm(data.config || {});
+          setStatus('');
+        } catch (e) {
+          setStatus('加载配置失败：' + e.message, 'err');
+        }
+      }
+
+      document.getElementById('saveBtn').addEventListener('click', async () => {
+        const cfg = collectForm();
+        if (!cfg) return;
+        try {
+          const res = await window.vicvicSettings.saveConfig(cfg);
+          if (res && res.ok) {
+            currentConfig = res.config || cfg;
+            setStatus('已保存，立即生效 ✓', 'ok');
+          } else {
+            setStatus('保存失败：' + (res && res.error ? res.error : 'unknown'), 'err');
+          }
+        } catch (e) {
+          setStatus('保存失败：' + e.message, 'err');
+        }
+      });
+      document.getElementById('reloadBtn').addEventListener('click', load);
+      document.getElementById('openCfgBtn').addEventListener('click', () => window.vicvicSettings.openConfigLocation());
+      load();
+    </script>
+  </body>
+</html>

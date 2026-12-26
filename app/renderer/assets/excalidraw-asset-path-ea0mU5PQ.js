@@ -1,0 +1,1 @@
+var e=`excalidraw-assets/`;function t(t=`./`,n=window.location.href){let r=(t.endsWith(`/`)?t:t+`/`)+e;return t.startsWith(`/`)?r:new URL(r,n).href}function n(){window.EXCALIDRAW_ASSET_PATH=t()}export{n as t};

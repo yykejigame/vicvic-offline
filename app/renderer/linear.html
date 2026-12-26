@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="referrer" content="no-referrer" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>VicVic</title>
+<a id="back" href="/">VicVic</a>
+<script>
+  // 独立静态回跳页，避免授权码进入主应用路由、分析和第三方脚本。
+  const input = new URLSearchParams(location.search);
+  history.replaceState(null, "", location.pathname);
+  const state = input.get("state") || "";
+  const result = new URLSearchParams({ state });
+  if (input.get("code")) result.set("code", input.get("code"));
+  else result.set("error", input.get("error") || "failed");
+  if (state.startsWith("web-")) {
+    const channel = new BroadcastChannel(state);
+    channel.postMessage(result.toString());
+    channel.close();
+    window.close();
+  } else if (state.startsWith("desktop-") || state.startsWith("mobile-")) {
+    const back = document.getElementById("back");
+    back.href = state.startsWith("desktop-")
+      ? "vicvic-desktop://linear/return?" + result
+      : "vicvic://linear?" + result;
+    location.replace(back.href);
+  }
+</script>

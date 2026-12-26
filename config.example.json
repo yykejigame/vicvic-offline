@@ -1,0 +1,107 @@
+{
+  "text": {
+    "provider": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-4o-mini",
+    "maxTokens": null,
+    "headers": {},
+    "extraBody": {},
+    "thinkingExtraBody": {},
+    "models": null
+  },
+  "image": {
+    "provider": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "",
+    "model": "gpt-image-1",
+    "size": "1024x1024",
+    "headers": {},
+    "extraBody": {},
+    "generationPath": "/images/generations",
+    "editPath": "/images/edits",
+    "editMode": "multipart"
+  },
+  "video": {
+    "provider": "generic",
+    "baseUrl": "https://api.example.com",
+    "apiKey": "",
+    "model": "video-model",
+    "headers": {},
+    "extraBody": {},
+    "submitPath": "/v1/videos/generations",
+    "pollPath": "/v1/videos/generations/{id}",
+    "submitMethod": "POST",
+    "pollMethod": "GET",
+    "apiKeyQueryParam": "",
+    "submitBody": {
+      "model": "{model}",
+      "prompt": "{prompt}",
+      "duration": "{duration}",
+      "ratio": "{ratio}",
+      "resolution": "{resolution}",
+      "image_url": "{imageDataUrl}"
+    },
+    "idFields": [
+      "id",
+      "task_id",
+      "taskId",
+      "data.id",
+      "data.task_id",
+      "data.taskId"
+    ],
+    "statusField": "status",
+    "successValues": [
+      "succeeded",
+      "success",
+      "completed",
+      "complete",
+      "done",
+      "finished"
+    ],
+    "failedValues": [
+      "failed",
+      "error",
+      "canceled",
+      "cancelled",
+      "rejected"
+    ],
+    "urlFields": [
+      "url",
+      "video_url",
+      "videoUrl",
+      "output.url",
+      "output.video_url",
+      "data.output.url",
+      "data.output.video_url",
+      "output.video_url",
+      "result.url",
+      "result.video_url",
+      "data.url",
+      "data.video_url",
+      "data.videoUrl",
+      "data.0.url",
+      "data.0.video_url",
+      "data.output.url",
+      "data.output.video_url",
+      "content.video_url",
+      "video.url",
+      "outputs.0.url",
+      "videos.0.url"
+    ],
+    "resultUrlAppend": "",
+    "pollIntervalMs": 3000,
+    "maxWaitMs": 600000
+  },
+  "drama": {
+    "shots": 2,
+    "ratio": "9:16",
+    "resolution": "720p",
+    "mode": "auto"
+  },
+  "profile": {
+    "name": "Local User",
+    "email": "local@local.test",
+    "username": "local"
+  }
+}

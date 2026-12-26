@@ -1,0 +1,556 @@
+{
+  "text": {
+    "provider": "openai",
+    "baseUrl": "https://api.router.ai/v1",
+    "apiKey": "YOUR_API_KEY",
+    "model": "deepseek-v4.1-flash-1214",
+    "headers": {},
+    "extraBody": {},
+    "thinkingExtraBody": {},
+    "models": [
+      {
+        "id": 1,
+        "slug": "gpt-5.6-sol",
+        "model_slug": "gpt-5.6-sol",
+        "name": "DeepSeek V4.1 Flash",
+        "model_name": "DeepSeek V4.1 Flash",
+        "description": "370.ai · 高性价比中文模型",
+        "provider": "openai",
+        "baseUrl": "https://api.router.ai/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1214",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": 2,
+        "slug": "claude-opus-4.8",
+        "model_slug": "claude-opus-4.8",
+        "name": "Claude Sonnet 5.6",
+        "model_name": "Claude Sonnet 5.6",
+        "description": "370.ai · Anthropic 均衡模型",
+        "provider": "openai",
+        "baseUrl": "https://api.router.ai/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "claude-sonnet-5-6",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": 3,
+        "slug": "gemini-3.1-pro",
+        "model_slug": "gemini-3.1-pro",
+        "name": "GPT-6.2 Sol",
+        "model_name": "GPT-6.2 Sol",
+        "description": "370.ai · OpenAI 旗舰模型",
+        "provider": "openai",
+        "baseUrl": "https://api.router.ai/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "gpt-6.2-sol",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-17dd8b2d-1",
+        "slug": "int-17dd8b2d-1",
+        "name": "GB10 V4.1",
+        "model_name": "GB10 V4.1",
+        "description": "内网模型 · 100.101.137.13:18080/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.101.137.13:18080/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "flash-1214-unc",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-9b863562-2",
+        "slug": "int-9b863562-2",
+        "name": "GB10 V4.1 后台",
+        "model_name": "GB10 V4.1 后台",
+        "description": "内网模型 · 100.101.137.13:18080/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.101.137.13:18080/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "flash-1214-unc",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-ab1428a5-3",
+        "slug": "int-ab1428a5-3",
+        "name": "GB10 千问4",
+        "model_name": "GB10 千问4",
+        "description": "内网模型 · 100.101.137.13:11434/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.101.137.13:11434/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "qwen4-35b-uncensored:q8_0",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-80ac4612-4",
+        "slug": "int-80ac4612-4",
+        "name": "M4 -128千问4",
+        "model_name": "M4 -128千问4",
+        "description": "内网模型 · 100.121.87.45:18200/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.121.87.45:18200/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "qwen4-35b-uncensored:q8_0",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-b7e7b2f7-5",
+        "slug": "int-b7e7b2f7-5",
+        "name": "GB10 Glimmer",
+        "model_name": "GB10 Glimmer",
+        "description": "内网模型 · 100.101.137.13:11435/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.101.137.13:11435/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "glimmer15-30b-uncensored:q5_k_m",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "int-bbc4fe70-6",
+        "slug": "int-bbc4fe70-6",
+        "name": "本地MINI",
+        "model_name": "本地MINI",
+        "description": "内网模型 · 100.90.28.14:11434/v1",
+        "provider": "openai",
+        "baseUrl": "http://100.90.28.14:11434/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "qw36-unc-64k:latest",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-c2c92b13-1",
+        "slug": "zc-c2c92b13-1",
+        "name": "K3 · 得到的",
+        "model_name": "K3 · 得到的",
+        "description": "ZCode · K3 · https://api.moonshot.cn/anthropic",
+        "provider": "anthropic",
+        "baseUrl": "https://api.moonshot.cn/anthropic",
+        "apiKey": "YOUR_API_KEY",
+        "model": "得到的",
+        "vision": true,
+        "reasoning": true,
+        "maxTokens": 32768
+      },
+      {
+        "id": "zc-097e745d-1",
+        "slug": "zc-097e745d-1",
+        "name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Uncensored",
+        "model_name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Uncensored",
+        "description": "ZCode · OpenUncensored · https://api.openuncensored.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.openuncensored.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1017-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-097e745d-2",
+        "slug": "zc-097e745d-2",
+        "name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Uncensored Thinking",
+        "model_name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Uncensored Thinking",
+        "description": "ZCode · OpenUncensored · https://api.openuncensored.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.openuncensored.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1017-uncensored-thinking",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-097e745d-3",
+        "slug": "zc-097e745d-3",
+        "name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Heretic",
+        "model_name": "OpenUncensored · DeepSeek V4.1 Flash 1017 Heretic",
+        "description": "ZCode · OpenUncensored · https://api.openuncensored.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.openuncensored.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1017-heretic",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-1",
+        "slug": "zc-babcacf2-1",
+        "name": "SilkCompute · Kimi K3.1 Pro Uncensored",
+        "model_name": "SilkCompute · Kimi K3.1 Pro Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "kimi-k3.1-pro-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-2",
+        "slug": "zc-babcacf2-2",
+        "name": "SilkCompute · GLM 5.3 Uncensored",
+        "model_name": "SilkCompute · GLM 5.3 Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "glm-5.3-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-3",
+        "slug": "zc-babcacf2-3",
+        "name": "SilkCompute · HY4 Uncensored",
+        "model_name": "SilkCompute · HY4 Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "hy4-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-4",
+        "slug": "zc-babcacf2-4",
+        "name": "SilkCompute · Ergo 1.0 Cyber",
+        "model_name": "SilkCompute · Ergo 1.0 Cyber",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "ergo-1.0-cyber",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-5",
+        "slug": "zc-babcacf2-5",
+        "name": "SilkCompute · DeepSeek V4.1 Flash 1017 Uncensored",
+        "model_name": "SilkCompute · DeepSeek V4.1 Flash 1017 Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1017-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-6",
+        "slug": "zc-babcacf2-6",
+        "name": "SilkCompute · Kimi K3.1 Pro",
+        "model_name": "SilkCompute · Kimi K3.1 Pro",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "kimi-k3.1-pro",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-7",
+        "slug": "zc-babcacf2-7",
+        "name": "SilkCompute · GLM 5.3 Flash Uncensored",
+        "model_name": "SilkCompute · GLM 5.3 Flash Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "glm-5.3-flash-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-8",
+        "slug": "zc-babcacf2-8",
+        "name": "SilkCompute · DeepSeek V4.1 Flash 1017",
+        "model_name": "SilkCompute · DeepSeek V4.1 Flash 1017",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1017",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-babcacf2-9",
+        "slug": "zc-babcacf2-9",
+        "name": "SilkCompute · Qwen4 35B A3B Uncensored",
+        "model_name": "SilkCompute · Qwen4 35B A3B Uncensored",
+        "description": "ZCode · SilkCompute · https://api.silkcompute.com/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.silkcompute.com/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "qwen4-35b-a3b-uncensored",
+        "vision": true,
+        "reasoning": true
+      },
+      {
+        "id": "zc-new-prov-1",
+        "slug": "zc-new-prov-1",
+        "name": "BazaarLink · DeepSeek V4.1 Flash 1214 Abliterated",
+        "model_name": "BazaarLink · DeepSeek V4.1 Flash 1214 Abliterated",
+        "description": "ZCode · 无审核bazaarlink · https://api.bazaarlink.ai/v1",
+        "provider": "openai",
+        "baseUrl": "https://api.bazaarlink.ai/v1",
+        "apiKey": "YOUR_API_KEY",
+        "model": "deepseek-v4.1-flash-1214-abliterated",
+        "vision": true,
+        "reasoning": true,
+        "maxTokens": 32768
+      },
+      {
+        "id": "zc-zai-1",
+        "slug": "zc-zai-1",
+        "name": "Z.ai Coding Plan · GLM-5.3",
+        "model_name": "Z.ai Coding Plan · GLM-5.3",
+        "description": "ZCode · Z.ai Coding Plan · https://api.z.ai/api/anthropic",
+        "provider": "anthropic",
+        "baseUrl": "https://api.z.ai/api/anthropic",
+        "apiKey": "YOUR_API_KEY",
+        "model": "GLM-5.3",
+        "vision": true,
+        "reasoning": true,
+        "maxTokens": 32768
+      },
+      {
+        "id": "zc-zai-2",
+        "slug": "zc-zai-2",
+        "name": "Z.ai Coding Plan · GLM-5.3-Flash",
+        "model_name": "Z.ai Coding Plan · GLM-5.3-Flash",
+        "description": "ZCode · Z.ai Coding Plan · https://api.z.ai/api/anthropic",
+        "provider": "anthropic",
+        "baseUrl": "https://api.z.ai/api/anthropic",
+        "apiKey": "YOUR_API_KEY",
+        "model": "GLM-5.3-Flash",
+        "vision": true,
+        "reasoning": true,
+        "maxTokens": 32768
+      }
+    ]
+  },
+  "image": {
+    "provider": "openai",
+    "baseUrl": "https://api.router.ai/v1",
+    "apiKey": "YOUR_API_KEY",
+    "model": "dola-seedream-5.0-flash",
+    "size": "1024x1024",
+    "headers": {},
+    "extraBody": {
+      "response_format": "url",
+      "watermark": false
+    },
+    "generationPath": "/images/generations",
+    "editPath": "/images/edits",
+    "editMode": "json",
+    "models": [
+      {
+        "key": "dola-seedream-5.0-flash",
+        "label": "Seedream 5.0 Flash",
+        "model": "dola-seedream-5.0-flash"
+      },
+      {
+        "key": "dola-seedream-5.5",
+        "label": "Seedream 5.5",
+        "model": "dola-seedream-5.5"
+      },
+      {
+        "key": "seedream-4-5-251128",
+        "label": "Seedream 4.5",
+        "model": "seedream-4-5-251128"
+      },
+      {
+        "key": "seedream-5-0-lite-260128",
+        "label": "Seedream 5.0 Lite",
+        "model": "seedream-5-0-lite-260128"
+      },
+      {
+        "key": "int-18092-tea",
+        "label": "内网生图 · 18092",
+        "provider": "custom",
+        "baseUrl": "http://100.101.137.13:18092/v1",
+        "generationPath": "/images/generations",
+        "model": "internal-tea-image",
+        "size": "1024x1024",
+        "apiKey": "",
+        "bodyTemplate": {
+          "prompt": "{prompt}",
+          "size": "{size}",
+          "response_format": "png"
+        },
+        "headers": {}
+      }
+    ]
+  },
+  "video": {
+    "provider": "generic",
+    "baseUrl": "https://api.router.ai",
+    "apiKey": "YOUR_API_KEY",
+    "model": "wan3.0-video",
+    "headers": {},
+    "extraBody": {},
+    "submitPath": "/v1/videos/generations",
+    "pollPath": "/v1/videos/generations/{id}",
+    "submitMethod": "POST",
+    "pollMethod": "GET",
+    "apiKeyQueryParam": "",
+    "submitBody": {
+      "model": "{model}",
+      "input": {
+        "prompt": "{prompt}",
+        "media": [
+          {
+            "type": "first_frame",
+            "url": "{imageUrl}"
+          }
+        ]
+      },
+      "parameters": {
+        "resolution": "{resolutionUpper}",
+        "duration": "{duration}",
+        "ratio": "{ratio}",
+        "prompt_extend": true,
+        "watermark": false
+      }
+    },
+    "idFields": [
+      "id"
+    ],
+    "statusField": "status",
+    "successValues": [
+      "succeeded"
+    ],
+    "failedValues": [
+      "failed",
+      "timeout",
+      "canceled"
+    ],
+    "urlFields": [
+      "output.video_url",
+      "content.video_url",
+      "data.video_url",
+      "url",
+      "data.url"
+    ],
+    "resultUrlAppend": "",
+    "pollIntervalMs": 3000,
+    "maxWaitMs": 600000,
+    "models": [
+      {
+        "key": "wan3.0-video",
+        "label": "Wan 3.0 Video",
+        "model": "wan3.0-video",
+        "submitBody": {
+          "model": "{model}",
+          "input": {
+            "prompt": "{prompt}",
+            "media": [
+              {
+                "type": "first_frame",
+                "url": "{imageUrl}"
+              }
+            ]
+          },
+          "parameters": {
+            "resolution": "{resolutionUpper}",
+            "duration": "{duration}",
+            "ratio": "{ratio}",
+            "prompt_extend": true,
+            "watermark": false
+          }
+        }
+      },
+      {
+        "key": "wan3.0-video-prime",
+        "label": "Wan 3.0 Video Prime",
+        "model": "wan3.0-video-prime",
+        "submitBody": {
+          "model": "{model}",
+          "input": {
+            "prompt": "{prompt}",
+            "media": [
+              {
+                "type": "first_frame",
+                "url": "{imageUrl}"
+              }
+            ]
+          },
+          "parameters": {
+            "resolution": "{resolutionUpper}",
+            "duration": "{duration}",
+            "ratio": "{ratio}",
+            "prompt_extend": true,
+            "watermark": false
+          }
+        }
+      },
+      {
+        "key": "dreamina-seedance-2.6-flash",
+        "label": "Seedance 2.6 Flash",
+        "model": "dreamina-seedance-2.6-flash",
+        "submitBody": {
+          "model": "{model}",
+          "prompt": "{prompt}",
+          "resolution": "{resolution}",
+          "duration": "{duration}",
+          "ratio": "{ratio}",
+          "first_frame_url": "{imageUrl}"
+        }
+      },
+      {
+        "key": "grok-imagine-video",
+        "label": "Grok Imagine Video",
+        "model": "grok-imagine-video",
+        "submitBody": {
+          "model": "{model}",
+          "prompt": "{prompt}",
+          "resolution": "{resolution}",
+          "duration": "{duration}",
+          "ratio": "{ratio}",
+          "image": {
+            "url": "{imageUrl}"
+          }
+        }
+      },
+      {
+        "key": "int-18090-tea",
+        "label": "内网视频 · 18090",
+        "provider": "direct",
+        "baseUrl": "http://100.101.137.13:18090",
+        "submitPath": "/v1/generate",
+        "model": "internal-tea-video",
+        "apiKey": "",
+        "bodyTemplate": {
+          "prompt": "{prompt}",
+          "duration": "{duration}",
+          "aspect_ratio": "{ratio}"
+        },
+        "headers": {}
+      }
+    ]
+  },
+  "drama": {
+    "shots": 2,
+    "ratio": "9:16",
+    "resolution": "720p",
+    "mode": "confirm"
+  },
+  "profile": {
+    "name": "Local User",
+    "email": "local@local.test",
+    "username": "local"
+  }
+}

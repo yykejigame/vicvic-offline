@@ -1,0 +1,8 @@
+{
+  "name": "VicVic",
+  "private": true,
+  "version": "2.3.5",
+  "main": "main/index.js",
+  "app": "vicvic",
+  "copyright": "Copyright © 2026 VICVIC LLC. All rights reserved."
+}
