@@ -120,9 +120,9 @@ async function run() {
     console.log('legacy direct rejected; no evidence queue=0');
     await call('cast',{ids:[ids[0]],grade:'S',include:true});
     await preview({all:true,base:true,smart:true});
-    assert.equal(state.plan.jobs.length,5);assert.equal(state.plan.calls,3);
+    assert.equal(state.plan.jobs.length,20);assert.equal(state.plan.calls,18);
     assert(x.studio.savedPreviews.some(q=>q.jobs.length===4833));
-    console.log('legacy blocked; selected=2 smart=2 bases reused + 1 outfit × 3 angles =5 queue=3 calls before confirmation=0');
+    console.log('legacy blocked; selected=2 smart=2 bases reused + 2 × 9 targets =20 queue=18 calls before confirmation=0');
     const specific={...spec,all:false,ids};
     await preview({...specific,budget:1});await call('confirm',{},409);
     await preview({...specific,limit:5});await call('confirm',{},409);

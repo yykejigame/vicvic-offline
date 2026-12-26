@@ -175,6 +175,9 @@ def workspace(app):
         button='(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library",onClick:()=>window.VicRoles.open(e.id),children:"角色库 · 造型与版本"}),'
         detail.write_text(swap(s,anchor,button+anchor))
 
+    if 'window.VicRoles.native' not in detail.read_text():
+        detail.write_text(swap(detail.read_text(),'if(t===`character`)return(0,F.jsx)(xe,{projectId:e.id});',
+          'if(t===`character`)return window.VicRoles?.native?(0,F.jsx)("div",{"data-vic-atlas":"",className:"flex-1 min-h-0 overflow-auto",ref:o=>window.VicRoles.native(o,e.id,Number(n)||1)},e.id+":"+n):(0,F.jsx)(xe,{projectId:e.id});'))
     # Preserve the native project view and legacy cards; add explicit continuation only.
     for name,marker,old,new in [
       (detail.name,'window.VicContinue','(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library"', '(0,F.jsx)("button",{type:"button","data-testid":"scope-continue",onClick:()=>window.VicContinue(e.id),children:"继续制作"}),(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library"'),

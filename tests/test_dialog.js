@@ -21,7 +21,7 @@ const ai=http.createServer(async(req,res)=>{
   assert.equal(b.model,'ref-stub');assert(b.image.startsWith('data:image/'));
   calls++;
   if(fail){fail=false;res.writeHead(502);res.end();return}
-  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({data:[{b64_json:png.toString('base64')}]}));
+  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({data:[{b64_json:require('./fixture')(calls+20).toString('base64')}]}));
 });
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
 async function run(){

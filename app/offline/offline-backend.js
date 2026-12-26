@@ -910,6 +910,7 @@ function extractImageResult(ctx, json, headers, signal) {
 async function generateImage(ctx, cfg, prompt, reference, signal) {
   const profile = cfg.image || {};
   const provider = String(profile.provider || 'openai').toLowerCase();
+  if(reference?.strict&&Object.keys(profile.extraBody||{}).some(k=>['model','prompt','image','n'].includes(k)))throw Error('模型额外参数覆盖参考图或视角，请重新配置');
   let headers = { ...(profile.headers || {}) };
   const key = String(profile.apiKey || '').trim();
   if (key && !headers.Authorization && !headers.authorization) headers.Authorization = `Bearer ${key}`;
@@ -935,6 +936,12 @@ async function generateImage(ctx, cfg, prompt, reference, signal) {
     let body = interpolateValue(profile.bodyTemplate, vars);
     if (!isObject(body)) body = {};
     if (!Object.keys(body).length) body = { prompt: vars.prompt, size: vars.size };
+    if(reference?.strict){
+      const values=x=>x&&typeof x==='object'?Object.values(x).flatMap(values):[x];
+      const fields=values(body).filter(x=>typeof x==='string');
+      const required=reference.buffer?vars.imageBase64:vars.imageUrl;
+      if(!required||!fields.some(x=>x.includes(required))||!fields.some(x=>x.includes(vars.prompt)))throw Error('模板未传递参考图或视角，请更换模型并重算');
+    }
     const method = String(profile.submitMethod || 'POST').toUpperCase();
     const res = await fetch(url, { signal, method, headers: hdrs, body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(body) });
     const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -1995,7 +2002,7 @@ function syncDramaSections(project) {
   const assets = project.assets || {};
   const charGroups = (project.characters || []).filter(c=>!c.mergedInto).map((c) => {
     const list = (assets.character || []).filter((a) => a.groupKey === c.slug);
-    return { groupKey: c.slug, episodes: [1], count: list.length || 1 };
+    return { groupKey: c.slug, episodes: [1], count: new Set(list.filter(x=>x.url&&x.status==='ready').map(x=>x.url)).size };
   });
   const imageGroups = groupBy(assets.image);
   const clipGroups = groupBy(assets.clip);
@@ -4875,7 +4882,14 @@ function createServer(options) {
           createdAt: d.createdAt,
           updatedAt: d.updatedAt,
           settings: d.settings || {},
-          sections: d.sections || [],
+          sections: (d.sections||[]).map(section=>{
+            if(section.section!=='character'||!d.studio)return section;
+            const counts=new Map();
+            for(const a of roleStudio.published(ctx,d))counts.set(a.groupKey,(counts.get(a.groupKey)||0)+1);
+            const roster=require('./casting').roster(d,Number(body.episode)||1);
+            const groups=roster.rows.filter(r=>r.formal).map(r=>({groupKey:r.slug,episodes:[],count:counts.get(r.slug)||0}));
+            return {...section,groups,count:groups.length};
+          }),
           generating: !!d.generating,
         };
         return ok(res, { project: pub });
@@ -4890,7 +4904,7 @@ function createServer(options) {
           items = (d.docs && d.docs[section]) || [];
           items = items.map((x) => ({ id: x.id, title: x.title, status: x.status || 'ready', episode: x.episode || 1 }));
         } else {
-          items = (d.assets && d.assets[section]) || [];
+          items = section==='character'&&d.studio?roleStudio.published(ctx,d):(d.assets && d.assets[section]) || [];
           if (body.groupKey) items = items.filter((a) => a.groupKey === body.groupKey);
           if (body.episode !== undefined && body.episode !== null) {
             items = items.filter((a) => !a.episode || Number(a.episode) === Number(body.episode));

@@ -113,6 +113,7 @@ module.exports=function createDialog(api,h){
             if(looks.some(x=>!Object.values(slot.look||{}).includes(x)))continue;
             if(/基础照/.test(filter)&&slot.look||/造型/.test(filter)&&!slot.look)continue;
             for(const v of slot.versions){
+              if(require('./board').outdated(c,slot,v)||!h.available(ctx,v)||v.slug&&v.slug!==c.slug||v.projectId&&v.projectId!==p.id||slot.look&&v.anchorId!==h.anchor(p,c)?.id)continue;
               if(v.status!=='success'||(ver?v.number!==number(ver[1]):!filter.includes('所有版本')&&v.id!==slot.selected))continue;
               add(v.url,c.name,c.slug,(slot.look?h.label(slot.look):'基础照')+' · v'+v.number);
             }
@@ -145,13 +146,13 @@ module.exports=function createDialog(api,h){
       const n=a.state==='failed'?a.failed:a.waiting;
       const states={preview:'预览，尚未执行',running:'执行中',failed:'部分失败',paused:'已暂停',cancelled:'已取消',complete:'已完成',interrupted:'执行中断',noop:'无需生成',expired:'计划已过期',cancelling:'正在取消'};
       let note=(plan.modelChanged?'项目模型已变化，旧确认失效。':'')+(states[a.state]||'角色计划')+' · '+names.join('、')+' · '+plan.modelName+' · 共 '+a.total+' 项，缺 '+a.missing+'，复用 '+a.reuse+'，成功 '+a.success+'，失败 '+a.failed+'，待执行 '+n+'。'+(n?'执行可能消耗额度。':'');
-      let details=[...plan.issues,stats.book&&!stats.book.complete?'原著尚未覆盖全文':'',...plan.jobs.map(j=>j.name+' · '+h.label(j.look)+(j.depends?'（先补基础照）':'')+(j.status==='failed'?' · 失败':''))].filter(Boolean).join('\n');
+      let details=[plan.spec.deferred?.length?'先核对新基础照，再预览缺角。':'',...plan.issues,stats.book&&!stats.book.complete?'原著尚未覆盖全文':'',...plan.jobs.map(j=>j.name+' · '+h.label(j.look)+(j.depends?'（先补基础照）':'')+(j.status==='failed'?' · 失败':''))].filter(Boolean).join('\n');
       if(a.state==='complete'){
         const ready=new Set(plan.jobs.map(j=>j.version));
         const rows=[];
         for(const slot of Object.values(p.studio.slots))for(const v of slot.versions){
-          const src=ready.has(v.id)&&media(api,ctx,v.url);
-          if(src)rows.push({src,name:cast.find(c=>c.slug===slot.slug)?.name,caption:h.label(slot.look)});
+          const src=ready.has(v.id)&&h.available(ctx,v)&&media(api,ctx,v.url);
+          if(src)rows.push({src,slug:slot.slug,version:v.id,look:slot.look,name:cast.find(c=>c.slug===slot.slug)?.name,caption:h.label(slot.look)});
         }
         if(rows.length)return rich(rows,note,'character',details);
       }
@@ -178,7 +179,7 @@ module.exports=function createDialog(api,h){
       m.planId=plan.id;m.scope=plan.spec.ids;m.blocked=plan.issues.length>0;
       if(plan.spec.wardrobe&&a.state==='preview'){
         const x=plan.spec;
-        note='造型建议 · '+a.people+' 人 × '+x.outfits.length+' 套 × '+x.angles.length+' 角度，预计 '+a.total+' 项。待生成 '+n+'，复用 '+a.reuse+'。本次预览未出图，确认后可能消耗额度。\n'+plan.modelName+' · '+(x.mode==='fill'?'精确补缺':'重绘并保留原版')+' · 保留脸型';
+        note='造型建议 · '+a.people+' 人 × '+x.outfits.length+' 套 × '+x.angles.length+' 角度，预计 '+plan.total+' 项。本批 '+a.total+' 项，待生成 '+n+'，复用 '+a.reuse+'。本次预览未出图，确认后可能消耗额度。\n'+plan.modelName+' · '+(x.mode==='fill'?'精确补缺':'重绘并保留原版')+' · 保留脸型';
         if(plan.issues.length)note+='\n'+unique(plan.issues).join('；');
         details=plan.jobs.map(j=>j.name+' · '+h.label(j.look)).join('\n');
         button('用现有角色重新预览','edit');
@@ -189,10 +190,48 @@ module.exports=function createDialog(api,h){
       return rich([],note,'character',details);
     }
     try{
+      const queryName=t.match(/^查看(.{1,60})角色图$/)?.[1];
+      if(queryName){
+        const found=cast.filter(c=>[c.name,...c.aliases||[]].includes(queryName));
+        if(found.length===1)return show('character',[found[0].slug]);
+        if(found.length>1)return reply('同名角色，请在角色库按身份核对。');
+      }
+      if(/^查看本集角色设定卡[。！]?$/.test(t)){
+        if(!p.studio)return reply('请先打开本剧角色档案。');
+        const rows=require('./casting').roster(p,ep).rows.filter(r=>r.selected);
+        const items=rows.map(r=>{const c=cast.find(x=>x.slug===r.slug),v=h.anchor(p,c);
+          return {name:c.name,slug:c.slug,src:h.available(ctx,v)?media(api,ctx,v.url):'',caption:h.label(c.preferred?{...c.preferred,angle:'正面'}:null)+' · '+(v?'参考 v'+v.number:'待补')};
+        });
+        m.focus=rows.length===1?[rows[0].slug]:[];
+        return rich(items.filter(x=>x.src),'本集角色设定卡 '+rows.length+' 人。'+items.map(x=>x.name+' '+x.caption).join('；')+'。从角色库查看三视图与缺项。');
+      }
+      if(/换外套.*正侧背/.test(t)&&!/不要|取消|暂不|不换/.test(t)){
+        const names=cast.filter(c=>[c.name,...c.aliases||[]].some(n=>n&&t.includes(n))).map(c=>c.slug);
+        const ids=names.length?names:m.focus;
+        if(ids.length!==1)return reply('请先查看并选定一位角色。');
+        const preferred=cast.find(c=>c.slug===ids[0])?.preferred;
+        h.preview(ctx,cfg,p,{ids,pose:preferred?.pose,emotion:preferred?.expression,angles:['全身','左侧全身','背面全身'],outfits:['外套'],combine:'cross',mode:'fill'});
+        return inspect();
+      }
+      if(/^把选中的造型用于(这一镜|第[0-9]+镜)/.test(t)){
+        const shots=p.shots.filter(x=>Number(x.episode||1)===ep);
+        const n=Number(t.match(/第([0-9]+)镜/)?.[1]||(shots.length===1?1:0));
+        const shot=shots[n-1],slug=m.focus.length===1?m.focus[0]:null;
+        const slot=p.studio?.slots?.[p.studio?.chosen?.[slug]];
+        if(!shot||!slot?.look)return reply('请先在人物与版本中选用独立造型图，查看该角色，再指定第几镜。');
+        button('确认应用至第 '+n+' 镜','useLook',{slug,shotId:shot.id,key:slot.key,version:slot.selected,digest:shotStamp(shot)});
+        return rich([],cast.find(c=>c.slug===slug).name+' · '+h.label(slot.look)+' → 第 '+n+' 镜。只改引用，不重跑。');
+      }
       if(cmd){
         const a=m.actions.find(a=>a.token===cmd[2]&&a.label===cmd[1]);
         if(!a||a.boot!==require('./project-scope').boot||a.version!==stamp(['inspect','view'].includes(a.action))||a.expires<Date.now())return reply('操作已过期，请重新查看计划。');
         m.actions=m.actions.filter(x=>x!==a);
+        if(a.action==='useLook'){
+          const shot=p.shots.find(x=>x.id===a.arg.shotId&&Number(x.episode||1)===ep);
+          if(!shot||shotStamp(shot)!==a.arg.digest)return reply('镜头已变化，请重新选择。');
+          h.edit(ctx,p,{action:'compose',rev:p.studio.rev,...a.arg});
+          remember();return reply('指定造型已绑定，原画面保留待核对。');
+        }
         if(a.action==='composition'){
           const draft=pending(),shot=p.shots.find(x=>x.id===draft?.target);
           if(!shot||draft.id!==a.arg||p.generating||draft.digest!==shotStamp(shot))return reply('镜头版本已变化，请重新核对。');
@@ -211,7 +250,7 @@ module.exports=function createDialog(api,h){
         if(a.action==='edit'){
           const {ids,outfits,angles}=envelope?.edit||q.spec;
           if(![ids,outfits,angles].every(xs=>Array.isArray(xs)&&xs.length&&xs.every(x=>typeof x==='string'&&x.trim()&&x.length<=80)&&unique(xs).length===xs.length)||
-            ids.some(x=>!cast.some(c=>c.slug===x))||outfits.length>12||angles.length>8)return reply('请核对所选人物、服装和角度。');
+            ids.some(x=>!cast.some(c=>c.slug===x))||outfits.length>12||angles.length>9)return reply('请核对所选人物、服装和角度。');
           h.preview(ctx,cfg,p,{...q.spec,ids,outfits,angles},false,q.modelKey);
           return inspect();
         }
@@ -261,9 +300,9 @@ module.exports=function createDialog(api,h){
         return inspect();
       }
       if(/^(只补缺失的|只补缺|只补缺图)$/.test(t)){
-        const ids=cast.filter(c=>!media(api,ctx,p.assets.character.find(a=>a.groupKey===c.slug)?.url)).map(c=>c.slug);
+        const ids=cast.map(c=>c.slug);
         if(!ids.length)return reply('基础照都已存在。要检查哪种造型？');
-        h.preview(ctx,cfg,p,{all:true,ids,base:true,mode:'fill'});return inspect();
+        h.preview(ctx,cfg,p,{all:true,ids,smart:true,base:true,mode:'fill'});return inspect();
       }
       if(q&&/^(确认|确定|可以|是的|好吧|行|好的呀|开始吧)[！。!]*$/.test(t))return inspect();
       if(q&&/^(只补失败的|只重试失败的|重试角色失败项)$/.test(t)&&!q.jobs.some(j=>j.status==='failed'))return reply('当前计划没有失败项。');

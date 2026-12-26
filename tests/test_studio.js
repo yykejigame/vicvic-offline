@@ -7,9 +7,9 @@ global.fetch=async(u,o)=>{
  if(new URL(u).origin==='http://127.0.0.1:1'){
    const payload=JSON.parse(o.body);
    assert.equal(payload.model,'reference-stub');assert(payload.image.startsWith('data:image/'));
-   images++;
+   const imageNo=++images;
    await new Promise(r=>setTimeout(r,20));
-   return Response.json({data:[{b64_json:Buffer.from('stub').toString('base64')}]});
+   return Response.json({data:[{b64_json:require('./fixture')(imageNo+10).toString('base64')}]});
  }
  if(!backend||new URL(u).origin!==backend.ctx.baseUrl){calls++;throw Error('no network')}return local(u,o)};
 (async()=>{
@@ -28,7 +28,7 @@ global.fetch=async(u,o)=>{
  const similar=B.createDramaProject(cfg,{...plan,title:'合成项目：续篇'},'');
  db.data.dramas[similar.id]=similar;
  const sess=db.data.dramaSessions[106]={stage:'video',plan,projectId:p.id};
- p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(mediaDir,i+'.png'),'synthetic');a.url=baseUrl+'/media/'+i+'.png';a.status='ready'});
+ p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(mediaDir,i+'.png'),require('./fixture')(i));a.url=baseUrl+'/media/'+i+'.png';a.status='ready'});
  const post=async(url,b)=>{const r=await fetch(baseUrl+url,{method:'POST',body:JSON.stringify(b),headers:{'Content-Type':'application/json'}});assert.equal(r.status,200);return (await r.json()).obj};
  const state=await post('/drama/roles',{projectId:p.id,action:'open'});
  await post('/drama/roles',{action:'preview',rev:state.rev,projectId:p.id,spec:{all:true,outfits:['西装']}});
@@ -51,14 +51,15 @@ global.fetch=async(u,o)=>{
  const first=await chat(input,{dialog:{v:1,type:'input'}});
  console.log(JSON.stringify({input,stage:s.stage,jobs:jobs().length,old:p.studio.plan.id===oldPlan,card:!!result(first),alerts:(first.content.match(/不支持参考图/g)||[]).length,book:p.studio.book?.state,images,calls}));
  if(process.argv[3]==='old'){assert.equal(jobs().length,3);return}
- assert.equal(jobs().length,6);
+ assert.equal(p.studio.plan.total,54);
  assert.equal((result(first).note.match(/不支持参考图/g)||[]).length,1);
  for(const text of ['接着梳理之前这部剧，角色重新生成，多个角色、多套衣服','继续这个项目，重新给多角色做多服装','前面那部剧继续，各角色换几套造型，先看看']){
    const prev=p.studio.plan.id;
    const msg=await chat(text);const card=result(msg);console.log(text,card?.decision?.total,msg.content.slice(0,70));
-   assert.notEqual(prev,p.studio.plan.id);assert.equal(card.decision.total,6);assert.equal(card.editor.ids.length,3);
+   assert.notEqual(prev,p.studio.plan.id);assert.equal(p.studio.plan.total,54);assert.equal(card.decision.total,24);assert.equal(card.editor.ids.length,3);
  }
  const act=(m,label)=>{const a=result(m).buttons.find(x=>x.label.startsWith(label));assert(a,label);return a.label+' · '+a.token};
+ await chat('每套正面');assert.equal(jobs().length,6);
  const model=act(await chat('查看角色计划'),'改用');
  const six=await chat(model);assert.equal(p.studio.plan.modelKey,'ref');
  const expired=act(six,'确认执行');
@@ -79,11 +80,11 @@ global.fetch=async(u,o)=>{
  await chat('打开《测试乙》第1集');assert.equal((await stateFor()).projectId,b.id);
  await chat('继续上次创作');assert.equal((await stateFor()).projectId,b.id);
  const total=Object.keys(db.data.dramas).length;await chat('新建短剧');assert.equal(Object.keys(db.data.dramas).length,total);
- console.log('PASS catalog='+items.length+' keyboard/legacy=6 model=ref angles=18 beforeConfirm=0 afterDuplicate=18 B=unchanged external=0');
+ console.log('PASS catalog='+items.length+' keyboard/legacy=54 model=ref angles=18 beforeConfirm=0 afterDuplicate=18 B=unchanged external=0');
  await chat('打开《合成项目》第1集，重新给多角色做多服装');
- assert.equal((await stateFor()).projectId,p.id);assert.equal(jobs().length,6);
+ assert.equal((await stateFor()).projectId,p.id);assert.equal(p.studio.plan.total,54);
  const partial=result(await chat('只给云甲和云乙换三套服装，保留脸型'));
- assert.equal(partial.decision.total,6);assert.equal(partial.editor.ids.length,2);
+ assert.equal(p.studio.plan.total,54);assert.equal(partial.decision.total,24);assert.equal(partial.editor.ids.length,2);
  const hold=p.studio.plan.id;
  await chat('不要重新生成多角色多套衣服');assert.equal(hold,p.studio.plan.id);
  await chat('取消');assert.equal(p.studio.plan.state,'cancelled');

@@ -189,6 +189,6 @@
       root.append(b);
     }
     if(!edit||card.projectId!==window.VicScope.expectedProjectId)root.append(button('在对话中继续《'+card.title+'》',()=>window.VicContinue(card.projectId,card.focus?.episode||1)));
-    if(d.kind==='character')root.append(button('编辑与重绘…',()=>window.VicRoles?.open(card.projectId)));
+    if(d.kind==='character')root.append(button('编辑与重绘…',()=>window.VicRoles?.open(card.projectId,card.focus?.episode||1,d.items?.[0]?.slug)));
   };
 })();

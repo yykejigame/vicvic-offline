@@ -86,8 +86,8 @@ module.exports.wardrobe=function(t,cast,prior,focus){
   let outfits=follow&&!spec.outfits.length?[...prior.outfits]:spec.outfits.slice();
   if(n)outfits=[...new Set([...outfits,...defaults])].slice(0,n);
   if(!outfits.length)outfits=defaults.slice(0,/只换一|单套/.test(t)?1:2);
-  const angles=spec.angles.length?spec.angles:follow?prior.angles:['正面'];
-  return {all:!!(spec.all||group&&!follow),ids,outfits,angles,combine:'cross',wardrobe:true,
+  const angles=spec.angles.length?spec.angles:follow?prior.angles:require('./casting').directions.slice();
+  return {series:spec.series,all:!!(spec.all||group&&!follow),ids,outfits,angles,combine:'cross',wardrobe:true,
     mode:/只补|补缺|精确补/.test(t)?'fill':follow&&!/强制|重绘/.test(t)?prior.mode:'redraw',
     note:'仅改服装与指定角度，保留脸型、人物身份和其他细节'};
 };

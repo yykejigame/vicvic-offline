@@ -28,7 +28,7 @@ const {chromium}=require(process.env.PW);
   global.fetch=async(u,o)=>{
     if(new URL(u).origin==='http://127.0.0.1:1'){
       assert(JSON.parse(o.body).image.startsWith('data:image/'));images++;
-      return Response.json({data:[{b64_json:Buffer.from('synthetic').toString('base64')}]});
+      return Response.json({data:[{b64_json:require('./fixture')(images+10).toString('base64')}]});
     }
 if(new URL(u).origin!==server?.ctx.baseUrl)throw Error('blocked');return local(u,o)};
   server=await B.startOfflineBackend({configPath,port:0,userDataDir:tmp});
@@ -36,6 +36,7 @@ if(new URL(u).origin!==server?.ctx.baseUrl)throw Error('blocked');return local(u
   const seed=title=>{
     const plan=B.normalizeDramaPlan({title,characters:[{name:'合成甲'},{name:'合成乙'},{name:'合成丙'}]},'',1);
     const p=B.createDramaProject(cfg,plan,'');
+    p.docs.script=[{episode:1,status:'ready',content:p.characters.map(c=>c.name+'：开工').join('\n')}];
     db.data.dramas[p.id]=p;
     db.data.dramaSessions[106]={projectId:p.id,plan,stage:'video'};
     return p;
@@ -83,7 +84,7 @@ if(new URL(u).origin!==server?.ctx.baseUrl)throw Error('blocked');return local(u
   await page.locator('.vv-ep').filter({hasText:second.title}).first().waitFor();
   page.on("response",async r=>{if(r.url().endsWith("/agent/chat")){const x=(await r.json()).obj?.message?.meta?.dramaCard?.results;console.log("card",x?.decision?.total,"editor",!!x?.editor,"action",r.request().postDataJSON().dialog?.type)}});
   const send=async text=>{await input.fill(text);await input.press('Enter')};
-  await send('继续梳理这个项目，角色重新生成，多个角色、多套衣服');
+  await send('继续梳理这个项目，角色重新生成，多个角色、多套衣服，每套正面');
   const card=page.locator('.vv-edit').last();
   await card.getByText(/预计 6 项/).waitFor();
   assert.equal(((await card.innerText()).match(/不支持参考图/g)||[]).length,1);

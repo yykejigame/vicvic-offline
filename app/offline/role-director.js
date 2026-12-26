@@ -95,7 +95,7 @@ function align(p,items,bookId) {
     (c.evidence ||= []).push({...evidence,key,bookId,confidence,observed:data});
   }
 }
-const angles=['正面','左侧','右侧','45度','背面'];
+const angles=['正面','左侧','右侧','左45°','右45°','背面','全身','45度'];
 const expressions=['平静','微笑','愤怒','悲伤','惊讶'];
 function action(t,p) {
   if(!t || t.length>4000 || /(?:^|\n)第[零〇一二三四五六七八九十百千\d]+章[^\n]*\n/.test(t)) return '';
@@ -128,7 +128,7 @@ function parse(t,cast,hint={}) {
     t.includes('排除'+n) || t.includes('不要给'+n) || t.includes(n+'不用') || t.includes(n+'不画')));
   const pool=cast.filter(c=>!exclude.includes(c));
   const named=pool.filter(c=>names(c).some(n=>s.includes(n)));
-  const many=/^(?:生成角色定妆照|生成角色图|开始生成角色图|重试失败角色图)$/.test(s) || /全员|全部|全体|所有|每(?:个|位)?(?:人|角色)|全书|每名|人人|全角色/.test(s) || (cast.length===3 && /[3三]人各/.test(s));
+  const many=/^(?:生成角色定妆照|生成角色图|开始生成角色图|重试失败角色图)$/.test(s) || /全剧|全员|全部|全体|所有|每(?:个|位)?(?:人|角色)|全书|每名|人人|全角色/.test(s) || (cast.length===3 && /[3三]人各/.test(s));
   const all=many&&!named.length;
   const ids=(all ? pool : named).map(c=>c.slug);
   const issues=[];
@@ -137,8 +137,10 @@ function parse(t,cast,hint={}) {
   if(list(hint?.targets).some(n=>s.includes(n) && !cast.some(c=>names(c).includes(n)))) issues.push('含未知人物，请核对名单');
   const values=(field,defs)=>unique([...defs.filter(x=>s.includes(x)),...list(hint?.[field]).filter(x=>s.includes(x) && !defs.some(y=>y.includes(x)||x.includes(y)))]);
   let a=values('angles',angles);
-  if(!a.length && /三视图|[三3]个?角度/.test(s)) a=angles.slice(0,3);
-  if(!a.length && /多角度|不同角度|各个角度|各角度|多视角|不同视角/.test(s)) a=angles.slice(0,3);
+  if(/三视图|正侧背/.test(s))a=['全身','左侧全身','背面全身'];
+  else if(!a.length && /[三3]个?角度/.test(s)) a=angles.slice(0,3);
+  else if(/(?:左侧|背面|正面)全身/.test(s))a=[...new Set(a.filter(x=>x!=='全身'&&!s.includes(x+'全身')).concat(['左侧','背面','正面'].filter(x=>s.includes(x+'全身')).map(x=>x==='正面'?'全身':x+'全身')))];
+  if(!a.length && /多角度|不同角度|各个角度|各角度|多视角|不同视角/.test(s)) a=require('./casting').directions.slice();
   let o=values('outfits',['日常装','职业装','校服','制服','西装','礼服','婚纱','战袍','睡衣','便装','古装','休闲装','工作服','白衬衫','红裙','风衣','大衣','运动装','戏服']);
   if(!o.length && /多(?:套|服装)|不同服装|不同造型|不同衣服|多种衣服|多种服装|两套|2套|日常.*职业|换装/.test(s)) o=['日常装','职业装'];
   const e=values('expressions',[...expressions,'大笑','哭泣','冷漠','严肃','开心']);
@@ -172,7 +174,7 @@ function parse(t,cast,hint={}) {
   if(base && /不含基础|不要基础|不画基础/.test(t)) issues.push('请指定基础照之外的目标');
   if(pairs.some(x=>x.slug) && ids.some(who=>!pairs.some(x=>!x.slug || x.slug===who))) issues.push('配对没有覆盖全部所选人物');
   if(useBook && !pairs.length) issues.push('请从人物详情选取剧情服装');
-  return {all,ids,mode,reset,base,angles:a,outfits:o,expressions:e,combine:pairs.length?'pairs':cross?'cross':'separate',pairs,
+  return {series:/全剧|全书/.test(s)&&all,smart:base&&!reset&&!a.length&&!o.length&&!e.length&&!/只.*基础|仅.*基础/.test(s),all,ids,mode,reset,base,angles:a,outfits:o,expressions:e,combine:pairs.length?'pairs':cross?'cross':'separate',pairs,
     note:t.split(/[，,；。;\n]/).filter(x=>/发型|颜色|色调|风格|穿着|外貌|肤色|五官|服饰|背景|光影|写实|改成|身材|脸型|妆容|要求|发色|镜头|配饰|佩戴|黑发|长发|短发|身穿|保持.*特征/.test(x)).join('；').slice(0,900),issues};
 }
 function combos(spec,slug) {

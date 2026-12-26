@@ -4,7 +4,7 @@ const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
-const BUILD='casting-7.0-061455';
+const BUILD='board-9.0-070159';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -14,9 +14,13 @@ const done=s=>['success','reuse'].includes(s);
 const key=(slug,look)=>'slot-'+hash([slug,look||'anchor']).slice(0,32);
 const slot=(p,k)=>p.studio.slots[k];
 const current=s=>s?.versions.find(v=>v.id===s.selected);
-const anchor=(p,c)=>current(slot(p,key(c.slug)));
+const anchor=(p,c)=>{
+  const t=c&&slot(p,key(c.slug)),v=current(t);
+  return t?.slug===c?.slug&&!t?.look&&(!v?.slug||v.slug===c.slug)&&(!v?.projectId||v.projectId===p.id)?v:undefined;
+};
 const bySlug=(p,s)=>active(p).find(c=>c.slug===s);
-const label=l=>l ? [l.outfit,l.angle,l.expression].join(' · ') : '基础定妆照';
+const Board=require('./board');
+const {frame:framing,label}=Board;
 const limits=new WeakMap(), live=new WeakSet();
 function stats(plan) {
   if(!plan) return null;
@@ -67,11 +71,11 @@ function projectRoster(p,sess) {
   if(sess && sess.projectId===p.id && sess.plan) sess.plan.characters=roster.map(({slug,name,bio,appearance})=>({slug,name,bio,appearance}));
   const olds=p.assets.character||[];
   p.assets.character=roster.map(c=>{
-    const a=olds.find(x=>x.groupKey===c.slug)||{id:p.id+'-char-'+c.slug,section:'character',episode:1,width:1024,height:1024,status:'pending'};
+    const a=olds.find(x=>x.groupKey===c.slug&&!c.originalSlug)||{id:p.id+'-char-'+c.slug,section:'character',episode:1,width:1024,height:1024,status:'pending'};
     const v=anchor(p,c);
     return {...a,title:c.name,groupKey:c.slug,
       ...(v?{status:'ready',url:v.url,thumbUrl:v.url,mimeType:v.mime,remoteUrl:v.remoteUrl||'',errorMsg:''}:{}),
-      meta:{...a.meta,name:c.name,bio:c.bio,prompt:c.appearance,view:'front',version:v?.id}};
+      meta:{...a.meta,name:c.name,bio:c.bio,prompt:c.appearance,view:'方向未知',version:v?.id}};
   });
 }
 function initialize(p,sess) {
@@ -80,28 +84,31 @@ function initialize(p,sess) {
   p.assets.character ||= [];
   p.characters ||= [];
   const s=p.studio={schema:3,slots:{},chosen:{},bindings:{},rev:0};
-  const used=new Set();
+  const used=new Set(),collisions=new Set();
+  for(const c of p.characters)if(c.slug){if(used.has(c.slug))collisions.add(c.slug);used.add(c.slug)}
+  used.clear();
   for(const c of p.characters){
-    if(!c.slug||used.has(c.slug)) c.slug='cast-'+id();
+    if(collisions.has(c.slug)){c.review=true;c.originalSlug=c.slug}
+    if(!c.slug||used.has(c.slug)) c.slug='cast-'+hash([p.id,c.name,used.size]).slice(0,24);
     used.add(c.slug);
   }
-  const matched=new Set();
+  s.originalAssets=structuredClone(p.assets.character);
   for(const a of p.assets.character){
-    let c=bySlug(p,a.groupKey);
+    let c=collisions.has(a.groupKey)?null:bySlug(p,a.groupKey);
     if(!c) {
-      const hits=p.characters.filter(c=>c.name===a.title && !matched.has(c.slug));
+      const hits=p.characters.filter(c=>c.name===a.title&&!collisions.has(c.originalSlug));
       if(hits.length===1) c=hits[0];
       else {
-        c={slug:a.groupKey||'cast-'+id(),name:a.title||a.meta?.name||'未命名',bio:a.meta?.bio,appearance:a.meta?.prompt,review:true};
-        p.characters.push(c);
+        c={slug:a.groupKey&&!used.has(a.groupKey)?a.groupKey:'cast-'+hash([p.id,a.id,p.characters.length]).slice(0,24),originalSlug:a.groupKey,name:a.title||a.meta?.name||'未命名',bio:a.meta?.bio,appearance:a.meta?.prompt,review:true};
+        used.add(c.slug);p.characters.push(c);
       }
       a.groupKey=c.slug;
     }
-    matched.add(c.slug);
-    if(!a.url) continue;
+
+    if(!a.url||a.status==='failed') continue;
     const k=key(c.slug);
     const t=s.slots[k] ||= {key:k,slug:c.slug,look:null,versions:[]};
-    const v={id:id(),number:t.versions.length+1,status:'success',legacy:true,url:a.url,remoteUrl:a.remoteUrl,mime:a.mimeType||'image/png',createdAt:p.updatedAt||0};
+    const v={id:id(),projectId:p.id,slug:c.slug,number:t.versions.length+1,status:'success',legacy:true,url:a.url,remoteUrl:a.remoteUrl,mime:a.mimeType||'image/png',createdAt:p.updatedAt||0};
     t.versions.push(v);
     if(!t.selected||a.status==='ready') t.selected=v.id;
     s.chosen[c.slug]=k;
@@ -110,11 +117,16 @@ function initialize(p,sess) {
 }
 function selection(p,shot) {
   const bind=p.studio.bindings[C.bindingKey(shot)];
-  const members=bind || (shot.confirmed&&Array.isArray(shot.castIds)?shot.castIds:null) || active(p).filter(c=>[c.name,...list(c.aliases)].some(n=>n&&[shot.title,shot.script,shot.imagePrompt].join(' ').includes(n))).map(c=>c.slug);
+  const members=unique(bind || (shot.confirmed&&Array.isArray(shot.castIds)?shot.castIds:[]));
   return members.map(slug=>{
-    const c=bySlug(p,slug),k=p.studio.chosen[slug]||key(slug),t=slot(p,k),v=current(t);
-    return {slug,key:k,name:c?.name,version:v?.id||null,look:t?.look||null,
-      stale:!c||!v||!!(t?.look && v.anchorId!==anchor(p,c)?.id)};
+    const c=bySlug(p,slug),pin=Board.bound(p,shot,slug);
+    const outfit=pin?.look.outfit||shot.outfitByActor?.[slug],angle=shot.angleByActor?.[slug]||shot.angle,frame=shot.framing;
+    const pose=pin?.look.pose||shot.poseByActor?.[slug]||shot.pose,expression=pin?.look.expression||shot.expressionByActor?.[slug];
+    const match=outfit||angle||frame||pose||expression?Object.values(p.studio.slots).find(t=>t.slug===slug&&t.look&&(!outfit||t.look.outfit===outfit)&&(!angle||t.look.angle===angle||Board.direction(t.look)===angle)&&(!pose||(t.look.pose||'站立')===pose)&&(!expression||expression===t.look.expression)&&(!frame||framing(t.look)===frame)&&current(t)?.anchorId===anchor(p,c||{slug})?.id):null;
+    const k=pin?.key||match?.key||p.studio.chosen[slug]||key(slug),t=slot(p,k),v=current(t);
+    const missing=!!(!pin&&(outfit||angle||frame||pose||expression)&&!match);
+    return {slug,characterId:slug,key:k,missing,source:pin?pin.scene?'场次指定':'人工指定':match?'机位推荐':'当前选用',pinned:pin?.version,name:c?.name,version:v?.id||null,look:t?.look||null,
+      stale:missing||!c||!v||Board.outdated(c,t,v)||!!(pin&&(pin.version!==v.id||pin.anchorId!==v.anchorId))||t.slug!==slug||v.projectId&&v.projectId!==p.id||v.slug&&v.slug!==slug||!!(t?.look && v.anchorId!==anchor(p,c)?.id)};
   });
 }
 function checkShots(p) {
@@ -123,6 +135,7 @@ function checkShots(p) {
     const refs=selection(p,shot);
     const img=(p.assets.image||[]).find(a=>a.groupKey===shot.id && Number(a.episode||1)===Number(shot.episode||1) && a.url);
     const old=img?.meta?.roleRefs;
+    if(!shot.archivedRoleRefs&&shot.roleRefs?.length&&!p.studio.bindings[C.bindingKey(shot)]&&!shot.confirmed)shot.archivedRoleRefs=shot.roleRefs;
     shot.roleRefs=refs;
     shot.roleStale=refs.some(r=>r.stale) || !!(img && (refs.length || old?.length) && hash(old||[])!==hash(refs));
     if(img) img.roleStale=shot.roleStale;
@@ -132,7 +145,7 @@ function referenceMode(profile) {
   if(profile.supportsReference===false || profile.supportsReferenceImage===false || profile.editMode==='none' ||
       /^(dall-e-3|imagen-3\.0-generate)/i.test(profile.model||'')) return '';
   if(profile.bodyTemplate) {
-    const tpl=JSON.stringify(profile.bodyTemplate);
+    const tpl=JSON.stringify(profile.bodyTemplate);if(!tpl.includes('{prompt}'))return '';
     if(/^(GET|HEAD)$/i.test(profile.submitMethod)) return '';
     return /\{image(?:Base64|DataUrl)\}/.test(tpl)?'inline':/\{imageUrl\}/.test(tpl)?'public':'';
   }
@@ -146,10 +159,10 @@ function configHash(profile) {
   return hash({key:profile.key,version:profile.version,provider,model,baseUrl,editPath,generationPath,size,extraBody,bodyTemplate,editMode,ref:referenceMode(profile)});
 }
 function signature(p,c,look,model,parent,note) {
-  return hash(['dialog-4.0-025016',p.id,c.slug,c.name,c.identity,c.appearance,c.bio,p.settings?.style,look,model,look?parent:null,note]);
+  return hash(['board9',Board.digest(c,look),look&&framing(look),p.id,c.slug,c.name,c.identity,c.appearance,c.bio,p.settings?.style,look,model,look?parent:null,note]);
 }
 function snapshot(p,profile){
-  return hash([p.id,p.studio.rev,p.studio.casting,p.shots,p.docs?.script,p.studio.bindings,configHash(profile),p.settings?.style,active(p).map(c=>[c.slug,c.name,c.identity,c.appearance,c.bio,c.review]),
+  return hash([p.id,p.studio.rev,p.studio.compositions,p.studio.casting,p.shots,p.docs?.script,p.studio.bindings,configHash(profile),p.settings?.style,active(p).map(c=>[c.slug,c.name,c.identity,c.appearance,c.bio,c.profile,c.suits,c.preferred,c.review]),
     Object.values(p.studio.slots).map(t=>[t.key,t.selected])]);
 }
 // Bound image work across projects, not only within a single batch.
@@ -193,10 +206,33 @@ function create(api) {
     }
     return p.studio;
   }
+  function fingerprint(b){
+    if(!b?.length)return '';
+    if(process.versions.electron){
+      const im=require('electron').nativeImage.createFromBuffer(b);
+      if(im.isEmpty())return '';
+      return require('crypto').createHash('sha256').update(im.toBitmap()).digest('hex');
+    }
+    if(!(b.length>30&&(b.toString('hex',0,8)==='89504e470d0a1a0a'&&b.includes(Buffer.from('IEND'))||b[0]===255&&b[1]===216&&b.includes(Buffer.from([255,217]))||b.toString('ascii',8,12)==='WEBP'||b.toString('ascii',0,3)==='GIF')))return '';
+    return require('crypto').createHash('sha256').update(b).digest('hex');
+  }
+  const cache=new Map();
+  function fileDigest(ctx,v) {
+    try{
+      const f=api.mediaFileFromUrl(ctx,v?.url);
+      if(!f)return '';
+      const st=fs.statSync(f),tag=[st.ino,st.size,st.mtimeMs,st.ctimeMs].join(':');
+      if(cache.get(f)?.tag!==tag){
+        if(cache.size>=2048)cache.delete(cache.keys().next().value);
+        cache.set(f,{tag,value:fingerprint(fs.readFileSync(f))});
+      }
+      return cache.get(f).value;
+    }catch{return ''}
+  }
   function available(ctx,v) {
     if(v?.status!=='success' || !v.url) return false;
-    const f=api.mediaFileFromUrl(ctx,v.url);
-    return f?fs.existsSync(f):api.isRemotePublicUrl(v.url);
+    const digest=fileDigest(ctx,v);
+    return !!digest&&(!v.digest||v.digest===digest);
   }
   function reference(ctx,profile,v) {
     const mode=referenceMode(profile);
@@ -204,13 +240,14 @@ function create(api) {
     const remoteUrl=[v?.remoteUrl,v?.url].find(api.isRemotePublicUrl);
     if(mode==='public'){
       assert(remoteUrl,'模型要求公网参考图，当前仅有本机文件');
-      return {remoteUrl};
+      return {strict:true,remoteUrl};
     }
     const f=api.mediaFileFromUrl(ctx,v?.url);
     assert(f && fs.existsSync(f),'缺少本地身份锚点，请先补图');
+    assert(available(ctx,v),'参考文件已变化，请核对');
     const buffer=fs.readFileSync(f);
     assert(buffer.length,'身份锚点为空');
-    return {buffer,mime:v.mime||'image/png',remoteUrl:remoteUrl||''};
+    return {strict:true,buffer,mime:v.mime||'image/png',remoteUrl:remoteUrl||''};
   }
   function checkIdle(p){
     assert(!p.generating && ![old(p.studio.plan)?null:p.studio.plan,p.studio.book].some(q=>q && (openState(q.state)||live.has(q))),'仍有任务，请先完成或取消');
@@ -222,11 +259,17 @@ function create(api) {
     const cast=C.roster(p,ep());
     const limit=Number(input.limit??24),budget=Number(input.budget??limit);
     assert(Number.isSafeInteger(limit)&&limit>=1&&limit<=24&&Number.isSafeInteger(budget)&&budget>=0&&budget<=24,'每批上限和调用预算须为整数，最多 24');
-    const spec={smart:input.smart===true,limit,budget,wardrobe:input.wardrobe===true,all:input.all===true,ids:list(input.ids),mode:input.mode==='redraw'?'redraw':'fill',
-      reset:input.reset===true,base:input.base===true||input.smart===true,angles:list(input.angles),outfits:list(input.outfits),expressions:list(input.expressions),
+    const smart=input.smart===true||input.all===true&&input.smart!==false&&!input.reset&&!list(input.angles).length&&!list(input.outfits).length&&!list(input.expressions).length&&!input.pairs?.length;
+    const spec={pose:str(input.pose,40),emotion:str(input.emotion,40),smart,limit,budget,wardrobe:input.wardrobe===true,all:input.all===true,ids:list(input.ids),mode:input.mode==='redraw'?'redraw':'fill',
+      reset:input.reset===true,base:input.base===true||smart&&input.mode!=='redraw',angles:list(input.angles),outfits:list(input.outfits),expressions:list(input.expressions),
       combine:['pairs','cross'].includes(input.combine)?input.combine:'separate',note:str(input.note,900),
       pairs:Array.isArray(input.pairs)?input.pairs.map(x=>({slug:str(x?.slug),outfit:str(x?.outfit),angle:str(x?.angle),expression:str(x?.expression)})):[]};
     const issues=list(input.issues);
+    if(spec.smart&&spec.expressions.length)issues.push('请取消智能模式后明确表情与角度组合');
+    if(input.series===true){
+      spec.all=false;
+      spec.ids=cast.rows.filter(r=>r.formal&&(!spec.ids.length||spec.ids.includes(r.slug))).map(r=>r.slug);
+    }
     if(spec.all)spec.ids=cast.ids.filter(x=>!spec.ids.length||spec.ids.includes(x));
     if(input.all===true&&spec.pairs.length)spec.pairs=spec.pairs.filter(x=>!x.slug||spec.ids.includes(x.slug));
     spec.all=false;
@@ -250,23 +293,31 @@ function create(api) {
     for(const row of targets){
       const c=index.get(row.slug);
 
-      const looks=spec.smart?(['S','A'].includes(row.grade)?D.combos({outfits:row.outfits,angles:row.grade==='S'?['正面','左侧','全身']:row.outfits.length?['正面']:[],combine:'cross'},c.slug):[]):common||D.combos(spec,c.slug);
+      let looks=spec.smart?C.targets(spec.outfits.length?spec.outfits:row.outfits.length?row.outfits:c.preferred?[c.preferred.outfit]:[],spec.angles):common||D.combos(spec,c.slug);
+      const pose=spec.pose||(spec.smart&&c.preferred?.pose);
+      const emotion=spec.emotion||(spec.smart&&c.preferred?.expression);
+      if(pose||emotion)looks=looks.map(l=>({...l,expression:emotion||l.expression,...(pose&&pose!=='站立'?{pose}:{})}));
       if(!looks.length && !spec.base && !spec.reset) {issues.push('请指定目标组合或基础照');continue;}
       const prev=anchor(p,c);
       const valid=available(ctx,prev);
+      if(valid&&prev?.requiresReview&&!prev.approved&&looks.length)issues.push(c.name+' 请先人工核对基础照并重算');
+      if(looks.length&&(!valid||spec.reset||spec.base&&spec.mode==='redraw')&&!spec.wardrobe){
+        (spec.deferred??=[]).push({slug:c.slug,count:looks.length});
+        looks=[];
+      }
       let newBase=false;
       function add(look,baseNeeded) {
         const position=total++;
         if(position<first||position>=first+limit)return false;
-        const k=key(c.slug,look), old=current(slot(p,k)), present=available(ctx,old);
+        const k=key(c.slug,look), old=current(slot(p,k)), present=available(ctx,old)&&slot(p,k).slug===c.slug&&(!old.projectId||old.projectId===p.id)&&(!old.slug||old.slug===c.slug);
         const sig=signature(p,c,look,model,prev?.id,spec.note);
         const force=spec.mode==='redraw' || !look && spec.reset;
-        const reuse=!force && !baseNeeded && present && (!look || old.signature===sig || old.approved&&old.anchorId===prev?.id);
+        const reuse=!force && !baseNeeded && present && (!look || old.signature===sig&&old.anchorId===prev?.id&&old.slug===c.slug&&old.projectId===p.id);
         const needsRef=!!look || (valid && !spec.reset);
         if(!reuse && needsRef && !canRef) issues.push('模型不支持参考图，请更换模型');
         if(!reuse && needsRef && !baseNeeded && canRef==='public' && ![prev?.remoteUrl,prev?.url].some(api.isRemotePublicUrl)) issues.push(c.name+' 缺少公网参考图');
         if(!reuse && needsRef && valid && !baseNeeded && canRef==='inline' && !api.mediaFileFromUrl(ctx,prev.url)) issues.push(c.name+' 缺少本地参考素材');
-        const job={key:k,slug:c.slug,name:c.name,look,signature:sig,missing:!present,
+        const job={key:k,characterId:c.slug,outfitId:look&&hash([p.id,c.slug,look.outfit]),framing:look&&framing(look),referenceDigest:needsRef&&valid?fileDigest(ctx,prev):null,slug:c.slug,name:c.name,look,signature:sig,missing:!present,
           action:reuse?'reuse':force?'redraw':'create',status:reuse?'reuse':'waiting',
           version:reuse?old.id:null,anchorId:needsRef&&!baseNeeded?prev?.id:null,
           depends:look && baseNeeded?key(c.slug):null,attempts:0};
@@ -303,14 +354,14 @@ function create(api) {
       j.anchorId=parent.version;
     }
     const v=anchor(p,c);
-    if(j.anchorId) assert(v?.id===j.anchorId,'锚点已变更，请重新预览');
-    if(j.look) assert(j.anchorId,'缺少角色参考');
+    if(j.anchorId) assert(v?.id===j.anchorId&&j.referenceDigest===fileDigest(ctx,v),'锚点已变更，请重新预览');
+    if(j.look) assert(j.anchorId&&(!v.requiresReview||v.approved),'缺少已核对角色参考');
     const ref=j.anchorId ? reference(ctx,image,v) : null;
     const sig=signature(p,c,j.look,plan.model,j.anchorId,plan.spec.note);
     if(!parent) assert(sig===j.signature,'输入已变更，请重新预览');
     j.signature=sig;
     const prompt=['只画一人，竖屏短剧角色设定，干净背景，高清。',c.name,c.identity,c.bio,c.appearance,
-      p.settings?.style,plan.spec.note,ref?'严格保留参考图五官、年龄、脸型与体态。':'独立身份基础定妆照。',
+      p.settings?.style,Board.describe(c,j.look),plan.spec.note,ref?'固定参考人物的五官、年龄、发型、脸型、体型和关键特征。同套服装保持材质颜色配饰一致，按指定方向转动人物，侧面为90度，背面不可回头，全身须从头到脚。':'独立身份基础定妆照。',
       '本张唯一目标：'+label(j.look)].filter(Boolean).join('；');
     assert(!/(?:file:\/\/|\/Users\/|\/private\/|https?:\/\/(?:127\.|localhost|0\.0\.0\.0))/.test(prompt),'提示中含本机地址，请移除');
     const signal=AbortSignal.timeout(120000);
@@ -319,10 +370,13 @@ function create(api) {
     assert(p.studio.plan===plan && bySlug(p,j.slug)===c,'计划已变更');
     assert(!j.anchorId||anchor(p,c)?.id===j.anchorId,'人物版本发生变化，请复核');
     assert(j.key===key(c.slug,j.look)&&plan.projectId===p.id,'产物归属不一致');
+    const digest=fingerprint(out.buffer);
+    assert(digest,'图片损坏，请重新绘制');
+    assert(!Object.values(p.studio.slots).some(t=>t.versions.some(x=>x.digest===digest))&&(!ref?.buffer||digest!==fingerprint(ref.buffer)),'模型重复返回已有图片，请复核模型');
     const saved=api.saveMedia(ctx,out.buffer,out.mime,'drama-role');
     const t=p.studio.slots[j.key] ||= {key:j.key,slug:c.slug,look:j.look,versions:[]};
     assert(t.slug===j.slug&&key(t.slug,t.look)===j.key&&plan.projectId===p.id,'产物归属不一致，请人工核对');
-    const next={projectId:p.id,slug:j.slug,episode:plan.episode,id:id(),number:t.versions.length+1,status:'success',signature:sig,url:saved.url,mime:saved.mime,
+    const next={digest,design:Board.digest(c,j.look),requiresReview:!j.look,characterId:j.slug,outfitId:j.look&&hash([p.id,j.slug,j.look.outfit]),framing:j.look&&framing(j.look),projectId:p.id,slug:j.slug,episode:plan.episode,id:id(),number:t.versions.length+1,status:'success',signature:sig,url:saved.url,mime:saved.mime,
       remoteUrl:api.isRemotePublicUrl(out.remoteUrl)?out.remoteUrl:'',createdAt:Date.now(),
       anchorId:j.anchorId,model:plan.modelName,planId:plan.id,note:plan.spec.note};
     t.versions.push(next);
@@ -485,7 +539,34 @@ function create(api) {
     checkIdle(p);
     assert(b.rev===s.rev,'人物版本已更新，请刷新后编辑');
     const c=bySlug(p,b.slug);
-    if(b.action==='unlock'){
+    if(b.action==='repair'||b.action==='undoRepair'){
+      const a=analysis(ctx,p);
+      assert(a.token===b.token,'修复依据已变化，请重算');
+      if(b.action==='repair'){
+        const before=structuredClone({characters:p.characters,bindings:s.bindings,verified:s.verified,shots:p.shots,assets:p.assets.character});
+        C.apply(p,ep(),a,list(b.ids));
+        (s.repairs??=[]).push({before,episode:ep(),request:hash([b.token,b.ids,ep()]),rev:s.rev+1});
+      }else{
+        const prev=s.repairs?.at(-1);
+        assert(prev&&prev.rev===s.rev&&prev.episode===ep()&&prev.after===a.token,'后续修改冲突，禁止覆盖');
+        const x=prev.before;
+        p.characters=x.characters;s.bindings=x.bindings;s.verified=x.verified;p.shots=x.shots;p.assets.character=x.assets;
+        s.repairs.pop();
+      }
+      if(s.plan?.state==='preview'&&!old(s.plan))s.plan.state='expired';
+      if(b.action==='undoRepair'){
+        projectRoster(p,session(ctx,p));api.syncDramaSections(p);s.rev++;save(ctx,p);
+      }else save(ctx,p,true);
+      if(b.action==='repair'){s.repairs.at(-1).after=analysis(ctx,p).token;ctx.db.save(true)}
+      return;
+    }
+    if(b.action==='design'){
+      assert(c,'请选择人物');
+      Board.save(c,b);
+    }else if(b.action==='compose'){
+      assert(!C.roster(p,ep()).rows.find(r=>r.slug===b.slug)?.risk,'身份待核对');
+      Board.bind(p,ep(),b,v=>available(ctx,v),anchor);
+    }else if(b.action==='unlock'){
       assert(c,'请选择人物');
       if(s.casting?.[ep()])delete s.casting[ep()][c.slug];
     }else if(b.action==='cast'){
@@ -495,7 +576,7 @@ function create(api) {
       for(const slug of ids)locks[slug]={include:b.include===true,grade:b.grade||locks[slug]?.grade};
     }else if(b.action==='approve'){
       const t=slot(p,b.key),v=current(t);
-      assert(c&&t?.slug===c.slug&&v&&v.id===b.version&&available(ctx,v)&&(!t.look||v.anchorId===anchor(p,c)?.id),'请刷新核对版本');
+      assert(c&&t?.slug===c.slug&&v&&v.id===b.version&&!Board.outdated(c,t,v)&&available(ctx,v)&&(!t.look||v.anchorId===anchor(p,c)?.id),'请刷新核对版本');
       v.approved=true;v.approvedAt=Date.now();
     }else if(b.action==='undoIdentity'){
       const prev=s.identityHistory?.at(-1);
@@ -547,7 +628,7 @@ function create(api) {
       }else if(b.action==='select'){
         const t=slot(p,b.key);
         const v=t?.versions?.find(x=>x.id===b.version);
-        assert(t?.slug===c.slug && available(ctx,v),'该版本不可用');
+        assert(t?.slug===c.slug&&!Board.outdated(c,t,v)&&(!v?.slug||v.slug===c.slug)&&(!v?.projectId||v.projectId===p.id)&&available(ctx,v)&&(!t.look||v.anchorId===anchor(p,c)?.id),'该版本不可用或锚点过期');
         t.selected=v.id;
         s.chosen[c.slug]=t.key;
       }else throw Error('未知操作');
@@ -555,13 +636,24 @@ function create(api) {
     }
     save(ctx,p,true);
   }
+  function analysis(ctx,p){
+    return C.analyze(p,ep(),t=>{
+      const v=current(t),c=bySlug(p,t.slug);
+      return c&&t.key===key(t.slug,t.look)&&!Board.outdated(c,t,v)&&available(ctx,v)&&(!t.look||v.anchorId===anchor(p,{slug:t.slug})?.id)?v:null;
+    });
+  }
   function view(ctx,p,cfg) {
     const s=access(ctx,p),ss=session(ctx,p),src=D.source(p,ss);
     const url=u=>api.mediaFileFromUrl(ctx,u)?ctx.baseUrl+new URL(u).pathname:api.isRemotePublicUrl(u)?u:'';
     const slots=Object.values(s.slots).map(t=>({...t,versions:t.versions.map(v=>({
-      approved:v.approved,id:v.id,number:v.number,status:v.status,anchorId:v.anchorId,model:v.model,legacy:v.legacy,url:url(v.url),createdAt:v.createdAt,
+      approved:v.approved,id:v.id,number:v.number,status:v.status,anchorId:v.anchorId,model:v.model,legacy:v.legacy,digest:fileDigest(ctx,v),framing:v.framing,outfitId:v.outfitId,url:available(ctx,v)?url(v.url):'',createdAt:v.createdAt,
       stale:!!(v.slug&&v.slug!==t.slug||v.projectId&&v.projectId!==p.id||t.look && v.anchorId!==anchor(p,bySlug(p,t.slug)||{slug:t.slug})?.id)
     }))}));
+    const castIndex=new Map(active(p).map(c=>[c.slug,c]));
+    for(const t of slots)for(const v of t.versions){
+      const c=castIndex.get(t.slug),record=slot(p,t.key).versions.find(x=>x.id===v.id);
+      if(!c||t.key!==key(t.slug,t.look)||Board.outdated(c,t,record)||t.look&&!available(ctx,anchor(p,c)))v.stale=true;
+    }
     const casting=C.roster(p,ep());
     const alternatives=api.getDramaModelOptions(cfg).image.filter(o=>{
       const profile=api.resolveImageProfile(cfg,o.key);
@@ -569,22 +661,33 @@ function create(api) {
     }).map(o=>({key:o.key,label:o.label}));
     const merged=new Map();
     for(const c of p.characters)if(c.mergedInto){if(!merged.has(c.mergedInto))merged.set(c.mergedInto,[]);merged.get(c.mergedInto).push({name:c.name,slug:c.slug});}
-    return {casting,alternatives,projectId:p.id,title:p.title,episode:Scope.current()?.ep||1,rev:s.rev,stage:ss?.stage,summary:summary(p),description:describe(p),
+    return {expressions:Board.expressions,poses:Board.poses,referenceMode:referenceMode(profile(ctx,cfg))?(/^(gemini|google)$/i.test(profile(ctx,cfg).provider)&&!profile(ctx,cfg).bodyTemplate?'支持多人物参考':'仅单图参考'):'当前模型不支持参考图',repair:analysis(ctx,p),undoable:s.repairs?.at(-1)?.rev===s.rev&&s.repairs.at(-1).episode===ep(),directions:C.directions,casting,alternatives,projectId:p.id,title:p.title,episode:Scope.current()?.ep||1,rev:s.rev,stage:ss?.stage,summary:summary(p),description:describe(p),
       source:{chars:src.text.length,reason:src.reason},chosen:s.chosen,plan:old(s.plan)?archive(s.plan):s.plan?.episode===ep()?{...s.plan,modelChanged:!!s.plan.modelChanged||s.plan.boot!==Scope.boot||
         s.plan.epoch!==Scope.current()?.active?.epoch||s.plan.owner!==Scope.current()?.w}:null,
       book:s.book?{chapters:s.book.chapters,chunks:s.book.chunks}:null,
       characters:active(p).map(c=>({...c,evidence:(c.evidence||[]).map(({quote,key,chapter,start,segment,event,confidence})=>({quote,key,chapter,start,segment,event,confidence})),
         merged:merged.get(c.slug)||[]})),
-      slots,shots:(p.shots||[]).filter(sh=>Number(sh.episode||1)===ep()).map(sh=>({id:sh.id,title:sh.title,refs:selection(p,sh),stale:!!(sh.roleStale||p.reviewShots?.[sh.id])}))};
+      slots,shots:(p.shots||[]).filter(sh=>Number(sh.episode||1)===ep()).map(sh=>({id:sh.id,title:sh.title,sceneId:sh.sceneId,angle:sh.angle,framing:sh.framing,refs:selection(p,sh),stale:!!(sh.roleStale||p.reviewShots?.[sh.id])}))};
   }
   function endpoint(ctx,cfg,b){
     const ss=Scope.current()?.sess??ctx.db.data.dramaSessions?.['106'];
     let p=b.projectId?ctx.db.data.dramas[b.projectId]:null;
     if(!b.projectId && b.action==='open' && ss?.plan) p=ss.projectId?ctx.db.data.dramas[ss.projectId]:api.ensureDramaProjectForSession(ctx.db,cfg,ss);
     assert(p?.id && (p.id===b.projectId || !b.projectId && b.action==='open'),'请先创建或选择短剧项目');
+    if(b.action==='atlas'){
+      const copy={...p,characters:structuredClone(p.characters),assets:{...p.assets,character:structuredClone(p.assets?.character||[])},studio:p.studio&&{...p.studio,plan:null,book:null}};
+      initialize(copy,null);
+      const state=view(ctx,copy,cfg);
+      state.summary=summary(p);state.plan=null;state.uninitialized=!p.studio;
+      state.characters=state.characters.map(({name,slug,identity,aliases,outfits,merged,profile,suits,preferred,combos})=>({name,slug,identity,aliases,outfits,merged,profile,suits,preferred,combos}));
+      for(const r of state.casting.rows)delete r.edges;
+      state.shots=state.shots.map(({title,...shot})=>shot);
+      return state;
+    }
+    if(b.action==='repair'&&p.studio?.repairs?.at(-1)?.request===hash([b.token,b.ids,ep()])&&p.studio.repairs.at(-1).rev===p.studio.rev)return view(ctx,p,cfg);
     const initialized=!!p.studio;
     const s=access(ctx,p);
-    if(!initialized) save(ctx,p,true);
+    if(!initialized&&b.action!=='design')save(ctx,p,true);
     if(b.action==='preview'){
       assert(s.rev===b.rev,'数据已变化，请刷新后预览');
       const model=b.modelKey;
@@ -632,7 +735,7 @@ function create(api) {
       return mode==='public'?[v.remoteUrl,v.url].some(api.isRemotePublicUrl):mode==='inline'&&!!api.mediaFileFromUrl(ctx,v.url);
     });
   }
-  const dialog=require('./dialog')(api,{canAnchor,preview,execute,summary,referenceMode,configHash,textProfile,label});
+  const dialog=require('./dialog')(api,{edit,selection,available,anchor,canAnchor,preview,execute,summary,referenceMode,configHash,textProfile,label});
   async function chat(ctx,cfg,sess,t,envelope){
     const invalid=()=>api.buildDramaReply({text:'操作已失效，请重新查看当前项目。'});
     if(envelope){
@@ -648,6 +751,10 @@ function create(api) {
       }
     }
     const project=ctx.db.data.dramas[sess?.projectId];
+    if(project?.studio&&/^(预览)?旧项目智能修复$/.test(t)){
+      const a=analysis(ctx,project);
+      return api.buildDramaReply({text:'只读差异：版本匹配 '+a.links.length+' 条，候选合并 '+a.merges.length+' 条。角色库 → 旧项目智能修复，逐项核对后应用。'});
+    }
     if(project&&t.length<140&&/本集.*演员|整理人物关系|只重试失败段|按剧情配衣服|只补第.*集主角的侧面|选角预算|一致性质检/.test(t)){
       const reply=text=>api.buildDramaReply({text});
       try{
@@ -660,7 +767,7 @@ function create(api) {
         if(t==='只重试失败段'){scan(ctx,cfg,project,{action:'retryBook',bookId:s.book?.id});return reply('仅重试失败段，已成功段保留。');}
         const side=t.match(/只补第(\d+)集主角的侧面/);
         if(side&&+side[1]!==ep())return reply('请先切换至指定集。');
-        const ids=rows.filter(r=>r.grade==='S'||!side&&r.grade==='A').map(r=>r.slug);
+        const ids=rows.filter(r=>!side||r.grade==='S').map(r=>r.slug);
         if(!ids.length||!side&&!/按剧情配衣服/.test(t))return reply(summary+'。请先核对本集 S/A 分级。');
         preview(ctx,cfg,project,{ids,smart:!side,base:!side,wardrobe:!!side,angles:side?['左侧']:[]});
         return card(sess,project);
@@ -708,11 +815,15 @@ function create(api) {
   async function keyframe(ctx,cfg,p,shot,prompt) {
     if(!p.studio) return api.generateImage(ctx,cfg,prompt,null);
     const refs=selection(p,shot);
-    if(!refs.length) return api.generateImage(ctx,cfg,prompt,null);
+    if(!refs.length){
+      assert(p.studio.bindings[C.bindingKey(shot)]||!(shot.archivedRoleRefs?.length||shot.roleRefs?.length),'旧人物引用待核对，请先确认分镜人物');
+      return api.generateImage(ctx,cfg,prompt,null);
+    }
     assert(!refs.some(r=>r.stale),'角色或引用已过期，请在角色库重新选择');
+    assert(refs.every(r=>available(ctx,current(slot(p,r.key)))&&available(ctx,anchor(p,{slug:r.slug}))), '引用文件失效，请补图并核对');
     const values=refs.map(r=>reference(ctx,cfg.image,current(slot(p,r.key))));
     if(values.length>1) assert(/^(gemini|google)$/i.test(cfg.image.provider) && !cfg.image.bodyTemplate,'当前模型不支持多人物参考，请调整分镜绑定或更换模型');
-    const spec=refs.map(r=>r.name+'：'+label(r.look)).join('；');
+    const spec=refs.map(r=>r.name+'：'+label(r.look)+'；'+Board.describe(bySlug(p,r.slug),r.look)).join('；');
     assert(!/(?:file:\/\/|\/Users\/|\/private\/|https?:\/\/(?:127\.|localhost))/.test(prompt+spec),'画面提示含本机路径');
     const result=await api.generateImage(ctx,cfg,prompt+'。按顺序参考：'+spec,{...values[0],others:values.slice(1)},AbortSignal.timeout(120000));
     result.roleRefs=refs;
@@ -731,6 +842,24 @@ function create(api) {
     const old=anchor(p,c);
     return old?{id:old.id,...reference(ctx,cfg.image,old)}:null;
   }
-  return {chat,endpoint,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD};
+  function published(ctx,p){
+    const records=new Map(active(p).map(c=>[c.slug,c]));
+    const result=[],seen=new Set();
+    for(const t of Object.values(p.studio.slots)){
+      const c=records.get(t.slug);
+      if(!c||t.key!==key(t.slug,t.look))continue;
+      for(const v of t.versions){
+        if(Board.outdated(c,t,v)||!available(ctx,v)||v.projectId&&v.projectId!==p.id||v.slug&&v.slug!==t.slug||t.look&&v.anchorId!==anchor(p,c)?.id)continue;
+        const digest=fileDigest(ctx,v);
+        if(seen.has(digest))continue;
+        seen.add(digest);
+        const url=ctx.baseUrl+new URL(v.url).pathname;
+        result.push({id:v.id,section:'character',title:c.name,groupKey:c.slug,url,thumbUrl:url,status:'ready',
+          meta:{name:c.name,characterId:c.slug,version:v.id,selected:v.id===t.selected,anchorId:v.anchorId,outfitId:v.outfitId,framing:v.framing,look:t.look}});
+      }
+    }
+    return result;
+  }
+  return {published,chat,endpoint,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD};
 }
 module.exports={create,summary,coverage,referenceMode,key};

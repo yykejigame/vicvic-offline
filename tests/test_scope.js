@@ -7,9 +7,9 @@ global.fetch=async(u,o)=>{
  if(new URL(u).origin==='http://127.0.0.1:1'){
    const payload=JSON.parse(o.body);
    assert.equal(payload.model,'reference-stub');assert(payload.image.startsWith('data:image/'));
-   images++;
+   const imageNo=++images;
    await new Promise(r=>setTimeout(r,20));
-   return Response.json({data:[{b64_json:Buffer.from('stub').toString('base64')}]});
+   return Response.json({data:[{b64_json:require('./fixture')(imageNo+10).toString('base64')}]});
  }
  if(!backend||new URL(u).origin!==backend.ctx.baseUrl){calls++;throw Error('no network')}return local(u,o)};
 (async()=>{
@@ -28,7 +28,7 @@ global.fetch=async(u,o)=>{
  const similar=B.createDramaProject(cfg,{...plan,title:'合成项目：续篇'},'');
  db.data.dramas[similar.id]=similar;
  const sess=db.data.dramaSessions[106]={stage:'cover',plan,projectId:p.id};
- p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(mediaDir,i+'.png'),'synthetic');a.url=baseUrl+'/media/'+i+'.png';a.status='ready'});
+ p.assets.character.forEach((a,i)=>{fs.writeFileSync(path.join(mediaDir,i+'.png'),require('./fixture')(i));a.url=baseUrl+'/media/'+i+'.png';a.status='ready'});
  const post=async(url,b)=>{const r=await fetch(baseUrl+url,{method:'POST',body:JSON.stringify(b),headers:{'Content-Type':'application/json'}});assert.equal(r.status,200);return (await r.json()).obj};
  const state=await post('/drama/roles',{projectId:p.id,action:'open'});
  await post('/drama/roles',{action:'preview',rev:state.rev,projectId:p.id,spec:{all:true,outfits:['西装']}});
