@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
-const BUILD='scope-5.1-052022';
+const BUILD='studio-6.0-054611';
 const assert=(b,msg)=>{if(!b) throw new Error(msg);};
 const openState=s=>['running','paused','interrupted','cancelling'].includes(s);
 const done=s=>['success','reuse'].includes(s);
@@ -210,7 +210,7 @@ function create(api) {
   function preview(ctx,cfg,p,input,internal=false,modelKey=null) {
     const s=access(ctx,p);
     if(!internal) checkIdle(p);
-    const spec={all:input.all===true,ids:list(input.ids),mode:input.mode==='redraw'?'redraw':'fill',
+    const spec={wardrobe:input.wardrobe===true,all:input.all===true,ids:list(input.ids),mode:input.mode==='redraw'?'redraw':'fill',
       reset:input.reset===true,base:input.base===true,angles:list(input.angles),outfits:list(input.outfits),expressions:list(input.expressions),
       combine:['pairs','cross'].includes(input.combine)?input.combine:'separate',note:str(input.note,900),
       pairs:Array.isArray(input.pairs)?input.pairs.map(x=>({slug:str(x?.slug),outfit:str(x?.outfit),angle:str(x?.angle),expression:str(x?.expression)})):[]};
@@ -246,7 +246,8 @@ function create(api) {
         jobs.push(job);
         return !reuse;
       }
-      if(spec.base || spec.reset || !valid) newBase=add(null,false);
+      if(spec.wardrobe&&!valid)issues.push(c.name+' 缺少身份参考图，请先补基础照');
+      else if(spec.base || spec.reset || !valid) newBase=add(null,false);
       for(const look of looks) add(look,newBase);
       assert(jobs.length<=10000,'任务超过一万项，请分批确认');
     }
@@ -537,7 +538,7 @@ function create(api) {
         rows.push(c.name+'：'+jobs.length+' 项，复用 '+jobs.filter(j=>j.status==='reuse').length+'；'+jobs.slice(0,6).map(j=>label(j.look)).join('、')+(jobs.length>6?'…':''));
       }
     }
-    const text=['【角色资产】',describe(p),plan?.issues?.join('；'),...rows,
+    const text=['【角色资产】',describe(p),...rows,
       plan?.spec.reset?'明确重设身份：将生成新锚点':'保留已有身份 · 可在「角色库」编辑范围、组合、版本和分镜引用'].filter(Boolean).join('\n');
     const options=['查看角色图','查看角色计划'];
     if(confirm) options.unshift('确认角色计划：'+plan.id);
@@ -547,7 +548,15 @@ function create(api) {
     if(confirm || openState(plan?.state)) options.push('取消角色计划');
     return api.buildDramaReply({text,choice:{question:'本次操作不改变短剧步骤',options},dramaCard:api.buildDramaCardMeta(p,'character',1)});
   }
-  const dialog=require('./dialog')(api,{preview,execute,summary,referenceMode,configHash,textProfile,label});
+  function canAnchor(ctx,p,plan,model){
+    const mode=referenceMode(model);
+    return plan.spec.ids.every(slug=>{
+      const c=bySlug(p,slug),v=c&&anchor(p,c);
+      if(!v||!available(ctx,v))return false;
+      return mode==='public'?[v.remoteUrl,v.url].some(api.isRemotePublicUrl):mode==='inline'&&!!api.mediaFileFromUrl(ctx,v.url);
+    });
+  }
+  const dialog=require('./dialog')(api,{canAnchor,preview,execute,summary,referenceMode,configHash,textProfile,label});
   async function chat(ctx,cfg,sess,t,envelope){
     const invalid=()=>api.buildDramaReply({text:'操作已失效，请重新查看当前项目。'});
     if(envelope){
@@ -562,7 +571,7 @@ function create(api) {
         if(!Object.hasOwn(commands,envelope.step)||t!==commands[envelope.step])return invalid();
       }
     }
-    const decision=await dialog(ctx,cfg,sess,t);
+    const decision=await dialog(ctx,cfg,sess,t,envelope);
     if(decision)return decision;
     const p0=ctx.db.data.dramas[sess?.projectId];
     let mode=D.action(t,p0||sess?.plan);

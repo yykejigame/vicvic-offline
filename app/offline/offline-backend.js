@@ -5021,16 +5021,10 @@ function createServer(options) {
       if (p === '/workspace/render' || p === '/workspace/render/status') return ok(res, { status: 'ready', videoUrl: null });
       if (p === '/workspace/new' || p === '/workspace/new/status' || p === '/workspace/new/artifacts' || p === '/workspace/new/artifacts/status') return ok(res, {});
       if (p === '/drama/list') {
-        const items = Object.values(db.data.dramas || {})
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-          .map((d) => ({
-            id: d.id,
-            title: d.title || '未命名短剧',
-            coverUrl: d.coverUrl || null,
-            coverThumbUrl: d.coverThumbUrl || null,
-            episodeCount: d.episodeCount || 1,
-            updatedAt: d.updatedAt || d.createdAt || Date.now(),
-          }));
+        const items = Scope.index(db.data).map(item=>{
+          const step=DRAMA_STEPS.find(x=>x.key===item.stage);
+          return {...item,progress:step?.label||'进度待核对',next:item.next||(step?'查看'+step.label:'核对项目')};
+        });
         return ok(res, { items, nextCursor: null });
       }
       if (p === '/drama/get') {
@@ -5288,12 +5282,21 @@ function createServer(options) {
         const agent = agents.find((a) => String(a.id) === agentId) || { id: agentId, slug: 'image', name: 'Agent' };
         const slug = agent.slug;
         const defaults=slug==='drama'?getDramaPrefs({data:{dramaPrefs:db.data.dramaPrefs}},cfg):null;
+        const query=String(body.message||'').trim();
+        const catalog=(text,choices)=>ok(res,{message:buildDramaReply({text,dramaCard:{
+          projectId:'catalog',title:'历史短剧',focus:{episode:1},results:{items:[],catalog:choices?.map(x=>x.id)||true}
+        }})});
+        if(defaults&&(!body.dialog||body.dialog.type==='input')){
+          if(/^(请)?(列出|查看|打开|显示|找回)?(全部|所有|最近)?(历史|最近|以前的)?(短剧|项目)(列表)?[。！!？?]*$/.test(query))return catalog('选择项目后才会切换。');
+          if(/^(?:我要|请)?新建(?:一部|一个)?(?:短剧|故事|项目)[：:。!！]*$/.test(query))return ok(res,{message:buildDramaReply({text:'原项目已保留。请发送「新建故事：」加故事正文。'})});
+        }
+        if(defaults&&/^新建故事[：:]\s*(?:新建短剧|继续上次创作|继续制作|列出全部历史短剧|取消|暂不选择)$/.test(query))
+          return ok(res,{message:buildDramaReply({text:'请提供新故事正文，当前项目已保留。'})});
         const scope=defaults?bind(body,'chat'):null;
         if(scope&&body.message==='暂不选择')return ok(res,{message:buildDramaReply({text:'保留原项目。'})});
         if(scope?.error){
-          const options=scope.choices?.slice(0,8).map(p=>'继续制作 '+p.id);
-          if(options?.length===1)options.push('暂不选择');
-          return ok(res,{message:buildDramaReply({text:[scope.error,...(scope.choices||[]).map(p=>'《'+p.title+'》 · 第 1 集 · '+p.id)].join('\n'),choice:options?.length?{question:'继续哪部短剧？',options}:null})});
+          if(scope.choices?.length)return catalog(scope.error,scope.choices);
+          return ok(res,{message:buildDramaReply({text:scope.error})});
         }
         if(scope){
           scope.defaults=defaults;
@@ -5388,7 +5391,7 @@ function createServer(options) {
             const sessionKey=scope.sk;
             const roleReply = scope.fresh?null
               : scope.p&&/^(重新开始|重来|重置|reset|\/reset|从头开始)$/i.test(message.trim())?buildDramaReply({text:'原项目已保留。请发送“新建故事：”和故事正文。'})
-              : scope.change ? buildDramaReply({text:'已切到《'+scope.p.title+'》第 '+scope.ep+' 集 · '+(DRAMA_STEPS.find(x=>x.key===scope.sess.stage)?.label||'待核对')})
+              : scope.change&&!message.trim() ? buildDramaReply({text:'已切到《'+scope.p.title+'》第 '+scope.ep+' 集 · '+(DRAMA_STEPS.find(x=>x.key===scope.sess.stage)?.label||'待核对')})
               : scope.p&&(message.length>=280||message.includes('\n')||message.length>=120&&/《|章|全文/.test(message)) ? buildDramaReply({text:'请发送“新建故事：”加正文，或在角色库补导入原文。'})
               : scope.foreign&&!/^(查看|看看|播放|看)|角色|定妆|多角度|服装|构图|先看/.test(message)?buildDramaReply({text:'请先继续制作《'+scope.p.title+'》。'})
               : await roleStudio.chat(ctx,cfg,scope.sess,message.trim(),body.dialog);

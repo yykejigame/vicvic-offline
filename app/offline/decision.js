@@ -52,6 +52,42 @@ function report(p,s,kind,reason,ep){
     targets:[...new Set(jobs.map(j=>j.slug))],anchors:[...new Set(jobs.map(j=>j.anchorId).filter(Boolean))],
     stale:(p.shots||[]).filter(x=>x.roleStale||p.reviewShots?.[x.id]).map(x=>x.id),
     blockers:[...new Set((q?.issues||[]).map(x=>/参考图|参考素材/.test(x)?'REFERENCE':/模型/.test(x)?'MODEL':'REVIEW'))],
-    confirmation:q?.state==='preview'};
+    confirmation:q?.state==='preview'&&!q.issues.length&&!q.modelChanged};
 }
 module.exports={decide,report};
+
+// A continuation prefix describes context, not permission to run a prior job.
+module.exports.wardrobe=function(t,cast,prior,focus){
+  if(/^(?:只看|查看|仅查看|只想看|看看角色图)/.test(t)&&!/再|然后/.test(t))return;
+  if(/(?:梳理|继续|接着).*(?:角色|人物)/.test(t)&&/重做|重新生成|重绘/.test(t)&&!/服|套|造型|衣|角度|全书|原著/.test(t))
+    return {ask:'要重绘基础照，还是给现有角色设计多套服装？请指定人物和范围。'};
+  const follow=prior&&/^(?:再加|增加|改为|改成|每套|各套|正面|侧面|背面|多角度|只补缺|强制重绘|用现有角色)/.test(t);
+  if(!follow&&(!/衣服|服装|造型|换装|套|服饰|西装|礼服/.test(t)||
+     !/重新|重画|重绘|换|做|生成|改|补缺|几套|多套|多服装/.test(t)))return;
+  if(/^(?:查看|只看|仅看|先看.*再|看看角色图)|按原著|配对|一对一|分别搭配|分别生成|不是.+而是|表情/.test(t))return;
+  if(/(?:不要|别|不用|不想|先不)(?:再|重新)?(?:换|改|生成|重绘|做)/.test(t)&&!/只改|只换|只补|预览|先看/.test(t))return {ask:'未更改计划。'};
+  if(/先.*(?:全书|原著).*(提取|补全)|先补全全书/.test(t))return {ask:'请在角色库核对原文，确认提取全书人物后再预览造型。'};
+  if(/(?:先别|不要|别|不必|不用)(?:做|改|换|重绘|画|生成)?(?:多套|多服装|多角度)/.test(t)&&!/只改|只换|改为/.test(t))return {ask:'请确认要保留的造型和角度，暂不更改计划。'};
+  const spec=D.parse(t.replace(/侧面/g,'左侧'),cast);
+  const group=/多(?:个|名|位)?(?:角色|人物)|各(?:个|位)?角色|大家|现有角色/.test(t);
+  if(!follow&&!group&&!spec.ids.length&&!/只改服装|只换衣服/.test(t)){
+    if(/梳理|继续|接着/.test(t))return {ask:'要用现有角色还是先补全全书人物？请指定换装范围。'};
+    return;
+  }
+  if(spec.reset||spec.issues.some(x=>!x.includes('请指定')&&!x.includes('未识别')))return {ask:'请先核对人物与服装配对。'};
+  const ids=spec.ids.length?spec.ids:follow?prior.ids:group?cast.map(c=>c.slug):focus;
+  if(!ids.length||new Set(ids).size!==ids.length)return {ask:'请选择要换装的人物。'};
+  if(ids.length>1&&/分别|各自/.test(t)&&spec.outfits.length>1)
+    return {ask:'请在角色库使用配对模式逐行指定人物与服装，不会自动交叉组合。'};
+  const count=t.match(/(\d+|[一二两三四五六七八九十])套/);
+  const n=count?(count[1]==='两'?2:digits(count[1])):0;
+  if(count&&!(n>0&&n<=12))return {ask:'请指定 1 至 12 套服装，更多造型请分批预览。'};
+  const defaults=['日常装','职业装','礼服','运动装','休闲装','正装','旅行装','晚装','制服','风衣','古装','便装'];
+  let outfits=follow&&!spec.outfits.length?[...prior.outfits]:spec.outfits.slice();
+  if(n)outfits=[...new Set([...outfits,...defaults])].slice(0,n);
+  if(!outfits.length)outfits=defaults.slice(0,/只换一|单套/.test(t)?1:2);
+  const angles=spec.angles.length?spec.angles:follow?prior.angles:['正面'];
+  return {ids,outfits,angles,combine:'cross',wardrobe:true,
+    mode:/只补|补缺|精确补/.test(t)?'fill':follow&&!/强制|重绘/.test(t)?prior.mode:'redraw',
+    note:'仅改服装与指定角度，保留脸型、人物身份和其他细节'};
+};

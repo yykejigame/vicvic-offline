@@ -259,7 +259,7 @@
 
     const batch = assetSummary?.roleStudio?.plan;
     if (batch && (batch.state === 'preview' || batch.failed || batch.waiting || batch.running || batch.cancelled)) {
-      return {text:'角色计划 '+batch.total+' 项 · 成功 '+batch.success+' · 复用 '+batch.reuse+' · 等待 '+batch.waiting+' · 进行中 '+batch.running+' · 失败 '+batch.failed+' · 取消 '+batch.cancelled,kind:batch.failed?'error':batch.running?'generating':'normal'};
+      return {text:batch.state==='preview'?'造型预览 · '+batch.total+' 项，尚未执行':'角色计划 · 已完成 '+(batch.success+batch.reuse)+' / '+batch.total+(batch.failed?' · '+batch.failed+' 项失败':''),kind:batch.failed?'error':batch.running?'generating':'normal'};
     }
     if (generating) {
       const progressParts = [];
@@ -750,13 +750,13 @@
     } catch (e) {}
   }
 
-  function sendChatCommand(commandText) {
+  function sendChatCommand(commandText,actionToken) {
     const cmd = String(commandText || '').trim();
     if (!cmd) return false;
 
     const now = Date.now();
-    if (now - lastSendClickAt < CLICK_DEBOUNCE_MS && cmd === lastCommand) return false;
-    lastCommand = cmd;
+    if (now - lastSendClickAt < CLICK_DEBOUNCE_MS && (actionToken||cmd) === lastCommand) return false;
+    lastCommand = actionToken||cmd;
     lastSendClickAt = now;
 
     const inputEl = findChatInput();
@@ -818,7 +818,7 @@
   window.VicDialogSend = function(cmd, value) {
     const input=findChatInput();
     if (!input || input.value.trim() || findSendButton(input).isStreaming) return false;
-    if (!sendChatCommand(cmd)) return false;
+    if (!sendChatCommand(cmd,value?.token)) return false;
     pendingAction = {text:cmd,until:Date.now()+1000,value};
     return true;
   };
@@ -867,7 +867,7 @@
         : '';
 
     const html =
-      '<div class="vv-step-top"><span class="vv-ep">'+esc(uiState?.title||'短剧')+' · 第 '+Number(uiState?.episode||1)+' 集</span><span class="vv-cur">' + curText + '</span></div>' +
+      '<div class="vv-step-top"><span class="vv-ep">'+esc(uiState?.title||'短剧')+' · '+esc(steps.find(x=>x.key===uiState?.stage)?.label||'待核对')+' · 第 '+Number(uiState?.episode||1)+' 集</span><span class="vv-cur">' + curText + '</span></div>' +
       '<div class="vv-step-track">' +
       steps.map(function (s, i) {
         const n = i + 1;
@@ -908,6 +908,7 @@
       '<div class="' + hintCls + '"' + hintTitleAttr + '>' + hintPrefix + '<span>' + esc(hintInfo.text) + '</span></div>';
 
     bar.innerHTML = html;
+    window.VicShelf?.(bar,uiState);
     if (window.VicRoles) window.VicRoles.mount(bar, uiState, () => refresh(true));
   }
 

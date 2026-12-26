@@ -40,7 +40,7 @@ async function infer(api,ctx,profile,t,cast,focus){
   }catch{return;}finally{clearTimeout(timer)}
 }
 module.exports=function createDialog(api,h){
-  return async function route(ctx,cfg,sess,t){
+  return async function route(ctx,cfg,sess,t,envelope){
     const p=ctx.db.data.dramas[sess?.projectId];
     const reply=text=>api.buildDramaReply({text});
     const cmd=t.match(/^(.{1,80}) · ([a-f0-9-]{36})$/);
@@ -87,6 +87,11 @@ module.exports=function createDialog(api,h){
       if(kind==='image'&&pending()){info.target=pending().target;info.confirmation=true;info.total=1;}
       info.next=buttons.map(x=>x.label);
       dramaCard.results={items,note,kind,details,buttons,decision:info};
+      const draft=p.studio?.plan;
+      if(buttons.some(b=>m.actions.some(a=>a.token===b.token&&a.action==='edit'))){
+        dramaCard.results.editor={ids:draft.spec.ids,outfits:draft.spec.outfits,angles:draft.spec.angles,
+          cast:cast.map(({name,slug})=>({name,slug}))};
+      }
       m.actions=m.actions.slice(-80);remember();
       return api.buildDramaReply({text:'',dramaCard});
     }
@@ -137,8 +142,8 @@ module.exports=function createDialog(api,h){
       const names=unique(plan.jobs.map(j=>j.name));
       const n=a.state==='failed'?a.failed:a.waiting;
       const states={preview:'预览，尚未执行',running:'执行中',failed:'部分失败',paused:'已暂停',cancelled:'已取消',complete:'已完成',interrupted:'执行中断',noop:'无需生成',expired:'计划已过期',cancelling:'正在取消'};
-      const note=(plan.modelChanged?'项目模型已变化，旧确认失效。':'')+(states[a.state]||'角色计划')+' · '+names.join('、')+' · '+plan.modelName+' · 共 '+a.total+' 项，缺 '+a.missing+'，复用 '+a.reuse+'，成功 '+a.success+'，失败 '+a.failed+'，待执行 '+n+'。'+(n?'执行可能消耗额度。':'');
-      const details=[...plan.issues,stats.book&&!stats.book.complete?'原著尚未覆盖全文':'',...plan.jobs.map(j=>j.name+' · '+h.label(j.look)+(j.depends?'（先补基础照）':'')+(j.status==='failed'?' · 失败':''))].filter(Boolean).join('\n');
+      let note=(plan.modelChanged?'项目模型已变化，旧确认失效。':'')+(states[a.state]||'角色计划')+' · '+names.join('、')+' · '+plan.modelName+' · 共 '+a.total+' 项，缺 '+a.missing+'，复用 '+a.reuse+'，成功 '+a.success+'，失败 '+a.failed+'，待执行 '+n+'。'+(n?'执行可能消耗额度。':'');
+      let details=[...plan.issues,stats.book&&!stats.book.complete?'原著尚未覆盖全文':'',...plan.jobs.map(j=>j.name+' · '+h.label(j.look)+(j.depends?'（先补基础照）':'')+(j.status==='failed'?' · 失败':''))].filter(Boolean).join('\n');
       if(a.state==='complete'){
         const ready=new Set(plan.jobs.map(j=>j.version));
         const rows=[];
@@ -153,11 +158,12 @@ module.exports=function createDialog(api,h){
            plan.epoch!==owner?.active?.epoch){
           button('按所选模型重新计算并预览','model',api.getDramaPrefs(ctx.db,cfg).imageModelKey);
         }else if(!plan.issues.length&&n)button('确认执行 '+n+' 项','confirm');
-        if(plan.issues.some(x=>/参考图|参考素材|图片模型/.test(x))){
+        if(plan.spec.wardrobe||plan.issues.some(x=>/参考图|参考素材|图片模型/.test(x))){
           for(const opt of api.getDramaModelOptions(cfg).image){
             const model=api.resolveImageProfile(cfg,opt.key);
-            if(api.profileReady(model)&&h.referenceMode(model)&&h.configHash(model)!==plan.model)
-              button('使用 '+String(model.model).slice(0,45)+' 预览原计划','model',opt.key);
+            if(api.profileReady(model)&&h.referenceMode(model)&&h.configHash(model)!==plan.model&&
+               (!plan.spec.wardrobe||h.canAnchor(ctx,p,plan,model)))
+              button((plan.spec.wardrobe?'改用 ':'使用 ')+String(model.model).slice(0,45)+(plan.spec.wardrobe?' 预览':' 预览原计划'),'model',opt.key);
           }
         }
       }
@@ -168,6 +174,14 @@ module.exports=function createDialog(api,h){
       if(['preview','paused','running','interrupted'].includes(a.state))button('取消角色计划','cancel');
       button('查看角色图','view');
       m.planId=plan.id;m.scope=plan.spec.ids;m.blocked=plan.issues.length>0;
+      if(plan.spec.wardrobe&&a.state==='preview'){
+        const x=plan.spec;
+        note='造型建议 · '+a.people+' 人 × '+x.outfits.length+' 套 × '+x.angles.length+' 角度，预计 '+a.total+' 项。待生成 '+n+'，复用 '+a.reuse+'。本次预览未出图，确认后可能消耗额度。\n'+plan.modelName+' · '+(x.mode==='fill'?'精确补缺':'重绘并保留原版')+' · 保留脸型';
+        if(plan.issues.length)note+='\n'+unique(plan.issues).join('；');
+        details=plan.jobs.map(j=>j.name+' · '+h.label(j.look)).join('\n');
+        button('用现有角色重新预览','edit');
+        button('先补全全书人物','expand');
+      }
       return rich([],note,'character',details);
     }
     try{
@@ -189,6 +203,14 @@ module.exports=function createDialog(api,h){
         }
         if(a.action==='view')return show('character');
         if(a.action==='inspect')return inspect();
+        if(a.action==='expand')return rich([],p.sourceText?'原文已导入。请在角色库确认全书人物提取，再回来预览服装。':'请先在角色库导入原文，再确认提取。');
+        if(a.action==='edit'){
+          const {ids,outfits,angles}=envelope?.edit||q.spec;
+          if(![ids,outfits,angles].every(xs=>Array.isArray(xs)&&xs.length&&xs.every(x=>typeof x==='string'&&x.trim()&&x.length<=80)&&unique(xs).length===xs.length)||
+            ids.some(x=>!cast.some(c=>c.slug===x))||outfits.length>12||angles.length>8)return reply('请核对所选人物、服装和角度。');
+          h.preview(ctx,cfg,p,{...q.spec,ids,outfits,angles},false,q.modelKey);
+          return inspect();
+        }
         if(a.action==='model'){
           if(!q||q.state!=='preview')return reply('计划已变化。');
           const ids=unique(q.jobs.map(j=>j.slug));
@@ -202,6 +224,18 @@ module.exports=function createDialog(api,h){
         m.last=a.action;return inspect();
       }
       if(/ · [a-f0-9-]{20,}$/.test(t))return reply('操作无效。');
+      if(/^每套/.test(t)&&q?.modelChanged)return reply('图片模型已变化，请重新预览再修改角度。');
+      const ongoing=q?.spec.wardrobe&&q.state==='preview'&&q.owner===owner?.w&&q.epoch===owner?.active?.epoch&&q.boot===owner?.boot&&q.episode===ep;
+      if(q&&/^(好|好的|继续|好吧|确认|可以)[！。!]*$/.test(t))return inspect();
+      if(/^继续(?:梳理)?(?:这个项目|这部剧|之前的项目)[。！]*$/.test(t))return reply('当前项目已保留。想查看已有素材、调整角色造型，还是修改分镜？');
+      if(!ongoing&&/^每套.*(?:面|角度)/.test(t))return reply('请先在本窗口重新预览人物和服装。');
+      const look=Decision.wardrobe(t,cast,ongoing?q.spec:null,m.focus);
+      if(look){
+        if(look.ask)return reply(look.ask);
+        if(p.generating||h.summary(p)?.busy)return reply('仍有任务进行中，已保留当前计划。请完成或取消后再预览。');
+        h.preview(ctx,cfg,p,look,false,ongoing?q.modelKey:null);
+        return inspect();
+      }
       if(decision.operation==='shot')return shotProposal(decision);
       if(decision.operation==='askShot')return reply('请指定单个镜头和构图，例如“只改第 2 镜构图为近景”。');
       if(decision.operation==='resume'){

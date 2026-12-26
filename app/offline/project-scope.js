@@ -16,6 +16,46 @@ function dialog(session,value){
 }
 const key=(id,ep)=>'project:'+id+':'+ep;
 const norm=s=>String(s||'').normalize('NFKC').replace(/[\s:《》]/g,'').toLowerCase();
+function index(d){
+  const last=d.lastProjectScope?.id||d.lastVisitedId||d.dramaSessions[106]?.projectId;
+  return Object.values(d.dramas||{}).filter(p=>p?.id).map(p=>{
+    const mark=d.projectRecents?.[p.id];
+    const episode=(d.lastProjectScope?.id===p.id&&d.lastProjectScope?.ep)||mark?.ep||1;
+    const session=d.dramaSessions[key(p.id,episode)]||
+      (episode===1&&d.dramaSessions[106]?.projectId===p.id?d.dramaSessions[106]:null);
+    const draft=p.studio?.plan;
+    return {id:p.id,title:p.title||'未命名短剧',coverUrl:p.coverUrl||null,coverThumbUrl:p.coverThumbUrl||null,
+      episodeCount:p.episodeCount||null,episode,stage:session?.stage||'review',last:last===p.id,
+      next:draft?.state==='preview'&&(draft.episode||1)===episode?'查看角色计划':null,
+      updatedAt:p.updatedAt||p.createdAt||null,visited:mark?.at||null};
+  }).sort((a,b)=>Number(b.last)-Number(a.last)||Math.max(b.visited||0,Number(b.updatedAt)||0)-Math.max(a.visited||0,Number(a.updatedAt)||0));
+}
+function resolve(d,text){
+  const compound=text.match(/^(?:请)?(?:打开|切到|切换到|继续制作)(《[^》]+》(?:第[一二两三四五六七八九十\d]+集)?)[，,。；;]\s*(.+)$/);
+  if(compound){
+    const picked=resolve(d,'打开'+compound[1]);
+    if(picked.error)return picked;
+    if(!picked.project||/《|确认|执行|重试|扫描|提取|取消/.test(compound[2]))return {error:'请单独选择项目后核对操作。'};
+    return {...picked,command:compound[2]};
+  }
+  const open=text.match(/^(?:请)?(?:打开|切到|切换到|继续制作)\s*(.+?)(?:\s*第\s*([一二两三四五六七八九十\d]+)\s*集)?[。！!]?$/);
+  if(/^继续上次(?:的)?(?:制作|创作|短剧|项目)$/.test(text)){
+    const last=index(d).find(x=>x.last);
+    return last?{project:d.dramas[last.id],episode:last.episode,change:true,command:''}:{error:'没有明确的上次项目，请从历史项目选择'};
+  }
+  if(open&&!/^drama_|^角色|^人物|^视频|^分镜|^剧本|^成片|^封面|^场景|^画风|^故事/.test(open[1])&&!/[，,]/.test(open[1].replace(/《.*?》/g,''))){
+    const token=norm(open[1]).replace(/[\p{P}\s]/gu,'');
+    const all=Object.values(d.dramas).filter(p=>p.title);
+    const clean=p=>norm(p.title).replace(/[\p{P}\s]/gu,'');
+    const literal=all.filter(p=>norm(p.title)===norm(open[1]));
+    const exact=literal.length?literal:all.filter(p=>clean(p)===token);
+    const choices=exact.length?exact:all.filter(p=>clean(p).includes(token));
+    if(!token||choices.length!==1||!exact.length)return {error:choices.length?'请选择项目':'未找到明确项目，请核对片名',choices};
+    const n=open[2],episode=n?(Number(n)||'零一二三四五六七八九十'.indexOf(n.replace('两','二'))):undefined;
+    return {project:choices[0],episode,change:true,command:''};
+  }
+  return named(d.dramas,text);
+}
 function named(projects,text){
   if(text.length>280||/\n|^第.+章/.test(text))return {};
   if(/ · [a-f0-9-]{36}$/.test(text))return {};
@@ -76,7 +116,7 @@ function bind(ctx,req,body={},mode='',valid=()=>false){
   if(!/^[\w-]{1,80}$/.test(wid))return {error:'窗口已过期'};
   const w='w:'+wid;
   const active=d.projectWindows?.[w]||d.lastProjectScope||{id:ss[106]?.projectId,ep:1};
-  if(['state','history','chat'].includes(mode)&&wid!=='default'&&!d.projectWindows?.[w]&&active.id)
+  if(['state','history','chat'].includes(mode)&&wid!=='default'&&!d.projectWindows?.[w])
     (d.projectWindows??={})[w]={...active};
   const text=String(body.message||'').trim();
   if(body.expectedEpoch&&mode!=='history'&&mode!=='state'&&mode!=='status'&&body.expectedEpoch!==active.epoch)
@@ -88,12 +128,12 @@ function bind(ctx,req,body={},mode='',valid=()=>false){
     local.enterWith(s);
     return s;
   }
-  const target=mode==='chat'&&(!body.dialog||body.dialog.type==='input')?named(d.dramas,text):{};
+  const target=mode==='chat'&&(!body.dialog||body.dialog.type==='input')?resolve(d,text):{};
   if(target.error)return target;
   if(body.pid&&body.projectId&&body.pid!==body.projectId)return {error:'项目编号冲突'};
   const explicit=body.projectId||body.pid;
   const id=explicit||target.project?.id||active.id;
-  const ep=Number(body.episode??(id===active.id?active.ep:1));
+  const ep=Number(target.episode??body.episode??(id===active.id?active.ep:d.projectRecents?.[id]?.ep||1));
   const p=d.dramas[id];
   const stale={error:'项目或集数已变化，请重新选择项目'};
   if((id&&(!p||p.id!==id))||target.project&&target.project.id!==id||!Number.isSafeInteger(ep)||ep<1||ep>Number(p?.episodeCount||1))return stale;
@@ -122,10 +162,11 @@ function bind(ctx,req,body={},mode='',valid=()=>false){
     return {error:'请先通过“在对话中继续”选择刚才查看的项目。'};
   }
   if(mode==='chat'&&target.project&&foreign&&!change)(d.pendingTargets??={})[w]=id;
+  if(change&&locks.has(k)&&!s.unlock)return {error:'该项目正在处理请求，请稍后再切换'};
   if(change||mode==='chat'&&target.project&&!foreign)delete d.pendingTargets?.[w];
   if(mode==='chat'||change){
     if(sess&&!ss[sk])ss[sk]=sess;
-    if(change)activate(d,s);
+    if(change){activate(d,s);s.active=d.projectWindows[w];}
   }
   local.enterWith(s);
   return s;
@@ -133,6 +174,10 @@ function bind(ctx,req,body={},mode='',valid=()=>false){
 function activate(d,s){
   const pointer={id:s.id,ep:s.ep,draft:s.draft,epoch:randomUUID()};
   (d.projectWindows??={})[s.w]=pointer;
+  if(s.id){
+    (d.projectRecents??={})[s.id]={ep:s.ep,at:Date.now()};
+    d.lastVisitedId=s.id;
+  }
   d.lastProjectScope=pointer;
 }
 function history(d,s){
@@ -142,4 +187,4 @@ function history(d,s){
     return c?.projectId===s.id&&Number(c.focus?.episode||c.episode||1)===s.ep;
   });
 }
-module.exports={bind,current,dialog,activate,history,key,boot};
+module.exports={index,bind,current,dialog,activate,history,key,boot};
