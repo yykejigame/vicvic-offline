@@ -175,6 +175,14 @@ def workspace(app):
         button='(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library",onClick:()=>window.VicRoles.open(e.id),children:"角色库 · 造型与版本"}),'
         detail.write_text(swap(s,anchor,button+anchor))
 
+    if 'data-testid":"direction-library' not in detail.read_text():
+        marker='(0,F.jsx)("button",{type:"button",className:"rounded-lg border px-2 py-1 text-xs hover:bg-secondary","data-testid":"role-library"'
+        button='(0,F.jsx)("button",{type:"button","data-testid":"direction-library",onClick:()=>window.VicRoles.open(e.id,window.VicScope?.projectId===e.id?window.VicScope.episode:1,null,"direction"),children:"分镜 · 导演调度"}),'
+        detail.write_text(swap(detail.read_text(),marker,button+marker))
+    if 'direction-shots' not in detail.read_text():
+        marker='(0,F.jsx)(Q,{projectId:e.id,groups:t,initialEpisode:n})'
+        button='(0,F.jsx)("button",{type:"button","data-testid":"direction-shots",onClick:()=>window.VicRoles.open(e.id,Number(n)||1,null,"direction"),children:"多人参考 · 场景与场记"})'
+        detail.write_text(swap(detail.read_text(),marker,'(0,F.jsxs)("div",{className:"flex flex-1 min-h-0 flex-col",children:['+button+','+marker+']})'))
     if 'window.VicRoles.native' not in detail.read_text():
         detail.write_text(swap(detail.read_text(),'if(t===`character`)return(0,F.jsx)(xe,{projectId:e.id});',
           'if(t===`character`)return window.VicRoles?.native?(0,F.jsx)("div",{"data-vic-atlas":"",className:"flex-1 min-h-0 overflow-auto",ref:o=>window.VicRoles.native(o,e.id,Number(n)||1)},e.id+":"+n):(0,F.jsx)(xe,{projectId:e.id});'))

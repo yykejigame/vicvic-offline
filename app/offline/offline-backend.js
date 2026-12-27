@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const Scope=require('./project-scope');
 const roleStudio = require('./role-studio').create({
   getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
-  getDramaPrefs, generateImage, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
+  getDramaPrefs, generateImage, runDramaGeneration, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
   ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
 });
 
@@ -2298,13 +2298,21 @@ async function generateDramaCharacters() {
   throw Error('请使用角色库 → 按本集重算预览，核对预算后确认本批');
 }
 
-async function generateSingleDramaKeyframe(ctx, cfg, project, targetQuery) {
+async function generateSingleDramaKeyframe(ctx, cfg, project, targetQuery, directed) {
   if (!project || !Array.isArray(project.shots) || !project.shots.length) {
     return { ok: false, error: '当前项目暂无分镜定义' };
   }
   const db = ctx.db;
   const q = String(targetQuery || '').trim();
-  const shot = project.shots.find((s) => s.id === q || s.title === q || (q && (s.title.includes(q) || q.includes(s.title))));
+  const episode=directed?.plan.episode||Scope.current()?.ep||1;
+  const group=project.shots.filter(s=>Number(s.episode||1)===episode);
+  const matches=group.filter(s=>s.id===q||!directed&&s.title===q);
+  const shot=matches.length===1?matches[0]:null;
+  if(directed){
+    if(!shot||directed.plan.projectId!==project.id||directed.plan.shotId!==shot.id)throw Error('分镜范围失效');
+    return roleStudio.keyframe(ctx,cfg,project,shot,shot.imagePrompt,directed);
+  }
+  if(shot&&roleStudio.requiresDirection(project,shot))return {ok:false,error:'请在导演调度核对本镜，确认单张候选；原镜保留'};
   if (!shot) return { ok: false, error: '未找到分镜：' + q };
 
   const prefs = getDramaPrefs(db, cfg);
@@ -2378,6 +2386,8 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
   const project = db.data.dramas && db.data.dramas[projectId];
   if (!project) return;
   const o = opts || {};
+  // A reviewed single-shot request must never continue into video, cut or the batch loop.
+  if(o.directed)return generateSingleDramaKeyframe(ctx,cfg,project,o.directed.plan.shotId,o.directed);
   const save = () => {
     project.updatedAt = Date.now();
     syncDramaSections(project);
@@ -4182,7 +4192,7 @@ function createServer(options) {
       try {
         const body=await readJsonBody(req),scope=bind(body,'roles');
         if(scope.error)return fail(res,scope.error,409);
-        return ok(res,roleStudio.endpoint(ctx,cfg,body));
+        return ok(res,await roleStudio.endpoint(ctx,cfg,body));
       }
       catch(e) {return fail(res,e.message,409);}
     }
@@ -5619,6 +5629,8 @@ function createServer(options) {
                     }
                     setStage('shots');
                     assistantMsg = buildStepPromptReply('shots', sess, project, '', cfg);
+                  } else if (sess.stage === 'shots' && project?.shots?.some(s=>Number(s.episode||1)===(Scope.current()?.ep||1)&&roleStudio.requiresDirection(project,s)&&!project.assets.image?.some(a=>a.groupKey===s.id&&Number(a.episode||1)===Number(s.episode||1)&&a.status==='ready'&&a.url))) {
+                    assistantMsg=buildDramaReply({text:'请先打开导演调度核对多人参考，并逐镜采用候选；未启动视频。'});
                   } else if (sess.stage === 'shots' && roleStudio.summary(project)?.busy) {
                     assistantMsg = buildCharactersRichReply(sess,project,'角色任务仍在执行，请先检查进度。',cfg);
                   } else if (sess.stage === 'shots') {

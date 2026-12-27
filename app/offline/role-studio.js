@@ -4,7 +4,7 @@ const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
-const BUILD='board-9.0-070159';
+const BUILD='direction-10.0-094409';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -674,6 +674,7 @@ function create(api) {
     let p=b.projectId?ctx.db.data.dramas[b.projectId]:null;
     if(!b.projectId && b.action==='open' && ss?.plan) p=ss.projectId?ctx.db.data.dramas[ss.projectId]:api.ensureDramaProjectForSession(ctx.db,cfg,ss);
     assert(p?.id && (p.id===b.projectId || !b.projectId && b.action==='open'),'请先创建或选择短剧项目');
+    if(b.action?.startsWith('direction'))return director.endpoint(ctx,cfg,p,b);
     if(b.action==='atlas'){
       const copy={...p,characters:structuredClone(p.characters),assets:{...p.assets,character:structuredClone(p.assets?.character||[])},studio:p.studio&&{...p.studio,plan:null,book:null}};
       initialize(copy,null);
@@ -751,6 +752,8 @@ function create(api) {
       }
     }
     const project=ctx.db.data.dramas[sess?.projectId];
+    const directed=director.chat(ctx,cfg,project,t);
+    if(directed)return api.buildDramaReply({text:directed});
     if(project?.studio&&/^(预览)?旧项目智能修复$/.test(t)){
       const a=analysis(ctx,project);
       return api.buildDramaReply({text:'只读差异：版本匹配 '+a.links.length+' 条，候选合并 '+a.merges.length+' 条。角色库 → 旧项目智能修复，逐项核对后应用。'});
@@ -812,7 +815,10 @@ function create(api) {
       return api.buildDramaReply({text:'角色操作未执行：'+e.message+'\n'+describe(p),dramaCard:api.buildDramaCardMeta(p,'character',1)});
     }
   }
-  async function keyframe(ctx,cfg,p,shot,prompt) {
+  const director=require('./direction').create(api,{key,analysis,available,anchor,reference,referenceMode,configHash,profile,selection,bySlug,checkShots});
+  async function keyframe(ctx,cfg,p,shot,prompt,prepared) {
+    if(prepared)return director.send(ctx,cfg,p,shot,prepared);
+    assert(!director.managed(p,shot),'本镜使用导演调度，请在导演面板确认单镜候选，原镜保留');
     if(!p.studio) return api.generateImage(ctx,cfg,prompt,null);
     const refs=selection(p,shot);
     if(!refs.length){
@@ -860,6 +866,7 @@ function create(api) {
     }
     return result;
   }
-  return {published,chat,endpoint,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD};
+  const requiresDirection=(p,s)=>p.studio&&(director.managed(p,s)||selection(p,s).length>1||!p.studio.bindings[C.bindingKey(s)]&&!!(s.roleRefs?.length||s.archivedRoleRefs?.length));
+  return {published,chat,endpoint,requiresDirection,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD};
 }
 module.exports={create,summary,coverage,referenceMode,key};

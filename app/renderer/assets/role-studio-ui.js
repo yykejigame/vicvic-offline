@@ -13,7 +13,7 @@
   const look=x=>x?[x.outfit,x.angle,x.expression,x.pose||'站立'].join(' · '):'基础定妆照';
   const states={archived:'只读 · 已作废',running:'执行中',paused:'已暂停',waiting:'等待',cancelled:'已取消',cancelling:'等待在途任务',failed:'失败',success:'成功',
     noop:'无新增',preview:'待确认',complete:'已完成',expired:'已过期',missing:'缺原文',partial:'仅部分原文',interrupted:'已中断',reuse:'精确复用'};
-  const tabs={cast:'分集选角',repair:'旧项目智能修复',plan:'造型预算',qa:'一致性质检',person:'人物与版本',book:'全书提取',shots:'分镜引用'};
+  const tabs={cast:'分集选角',repair:'旧项目智能修复',plan:'造型预算',qa:'一致性质检',person:'人物与版本',book:'全书提取',shots:'分镜引用',direction:'导演调度'};
   let host,box,dialog,data,tab,focus,filter,query,page,tick,refreshBar,busy,epoch=0,polling=false,dirty=false;
   const $=s=>box.querySelector(s);
   const val=id=>$('#'+id)?.value||'';
@@ -33,6 +33,8 @@
       (summary?.stale?'　'+summary.stale+' 镜待核对':'');
     el.onclick=e=>{e.stopPropagation();open(state?.projectId,state?.episode);};
     bar.querySelector('.vv-step-top')?.appendChild(el);
+    const dir=el.cloneNode(false);dir.id='vv-direction';dir.textContent='导演调度';
+    dir.onclick=()=>open(state?.projectId,state?.episode,null,'direction');el.after(dir);
   }
   const styles=[
     ':host{color-scheme:light dark}*{box-sizing:border-box}dialog{--fg:#252230;--sub:#686074;--line:#e8e4ed;--bg:#fff;--soft:#f8f6fc;--accent:#7136d5;background:var(--bg);color:var(--fg);border:1px solid var(--line);width:min(1110px,96vw);height:min(830px,94vh);max-width:none;max-height:none;border-radius:18px;padding:0;box-shadow:0 16px 70px #27154336;font:13px/1.55 -apple-system,system-ui,sans-serif}',
@@ -154,8 +156,99 @@
       (b.failed && b.state!=='running'?btn('retryBook','重试失败段'):'')+(['running','paused','interrupted'].includes(b.state)?btn('cancelBook','取消后续段'):'')+'</div>'+
       d.chunks.map(x=>'<div class="job">'+esc(d.chapters[x.chapter]?.title||'章节未标注')+' · '+x.start+'–'+x.end+' · '+states[x.state]+' · 尝试 '+x.attempts+'</div>').join('');
   }
+  async function directionPanel(){
+    const node=$('#direction');
+    const projectId=data.projectId,episode=data.episode;
+    const send=(action,body={})=>request({action,projectId,episode,...body});
+    let lib=await send('directionList');
+    if(!node.isConnected)return;
+    let i=Math.max(0,lib.shots.findIndex(s=>s.draft?.focus)),draft,token,working=false,revision=0;
+    const find=s=>node.querySelector(s);
+    const labels={side:'左右',position:'位置',face:'朝向',gaze:'目光',emotion:'表情',pose:'姿态',hand:'用手',prop:'道具',cuff:'袖口'};
+    const input=(path,label,v)=>'<label>'+label+'<input data-path="'+path+'" value="'+esc(v)+'"></label>';
+    const choose=(path,name,list,v)=>'<label>'+name+'<select data-path="'+path+'">'+list.map(([k,l])=>option(k,l,k===v)).join('')+'</select></label>';
+    const flag=(k,label)=>'<label><input type="checkbox" data-path="'+k+'" '+(draft[k]?'checked':'')+'>'+label+'</label>';
+    function load(){
+      const s=lib.shots[i];if(!s){node.textContent='请先创建分镜';return}
+      draft=structuredClone(s.saved||{number:i+1,sceneKey:s.sceneKey,actors:s.people.map(x=>({slug:x.slug})),portrait:true});
+      Object.assign(draft,s.draft);
+      for(const a of draft.actors){a.start??={};a.end??={}}
+      render();
+    }
+    function render(){
+      token=null;revision++;
+      const s=lib.shots[i];
+      node.innerHTML='<h3>'+esc(data.title)+' · 第 '+episode+' 集 · 导演调度</h3><div class="row">'+lib.shots.map((x,j)=>btn('dirShot','镜 '+(j+1)+(x.failed?' · 失败':x.review?' · 待复核':x.saved?' · 已确认':' · 建议'),j,j===i?'active':'')).join('')+'</div>'+
+        '<div class="card">'+choose('modelKey','仅本计划使用',lib.models.map(m=>[m.key,m.label]),draft.modelKey)+flag('portrait','竖屏 1152 × 2048')+flag('board','多人合并参考板（单图通道必选）')+'</div>'+
+        '<h3>场景资产 · 版本固定，局部覆盖仅本镜</h3>'+choose('sceneVersion','场景主版',[['','认领 / 保存新版本'],...lib.scenes.map(x=>[x.id,x.sceneKey+' v'+x.version+' · '+x.layout])],draft.sceneVersion)+
+        input('sceneKey','场次标识（无编号须认领）',draft.sceneKey)+input('layout','时段、门窗柜台、灯桌、常驻与移动道具、光向、站位与视线轴',draft.layout)+
+        choose('masterId','环境参考',[['','仅文字 · 待选母图'],...lib.masters.map((x,j)=>[x.id,'场景 / 候选 '+(j+1)+' · '+x.id.slice(-6)])],draft.masterId)+lib.masters.map((x,j)=>esc(j+1)+image(x.url)).join('')+
+        input('override','局部覆盖',draft.override)+'<div class="grid">'+[['number','镜号'],['frame','景别'],['camera','机位'],['axis','视线轴']].map(([k,l])=>input(k,l,draft[k])).join('')+'</div>'+
+        '<h3>画面从左到右 · 空白继承同场上镜尾态</h3>'+draft.actors.map((a,j)=>{
+          const prefix='actors.'+j+'.',c=data.characters.find(x=>x.slug===a.slug);
+          const choices=full=>[['','按机位推荐'],...data.slots.filter(t=>t.slug===a.slug&&t.look&&t.look.angle.endsWith('全身')===full).map(t=>[t.key,look(t.look)+' · '+(t.selected?.slice(0,8)||'缺失')])];
+          return '<div class="card"><b>'+esc((j+1)+' · '+(c?.name||'身份缺失')+' · '+(s.saved?'已确认':s.people.find(x=>x.slug===a.slug)?.status||'手选'))+'</b>'+btn('dirRemove','移除',j)+(j?btn('dirLeft','左移',j):'')+
+            choose(prefix+'faceKey','半身',choices(false),a.faceKey)+choose(prefix+'bodyKey','全身',choices(true),a.bodyKey)+input(prefix+'action','动作经过',a.action)+
+            '<details><summary>起态 → 尾态</summary><div class="grid">'+Object.entries(labels).map(([k,l])=>input(prefix+'start.'+k,'起 · '+l,a.start[k])+input(prefix+'end.'+k,'尾 · '+l,a.end[k])).join('')+'</div></details></div>';
+        }).join('')+'<select id="dirPerson">'+data.characters.filter(c=>!draft.actors.some(a=>a.slug===c.slug)).map(c=>option(c.slug,c.name+' · '+c.slug.slice(-5))).join('')+'</select>'+btn('dirAdd','添加出演者')+
+        input('transition','补过渡建议（不改镜数或对白）',draft.transition)+flag('cut','明确转场')+flag('jump','刻意时间跳切')+flag('locked','锁定本镜与参考')+
+        btn('dirPreview','只预览不生成','','primary')+'<div id="dirResult" aria-live="polite"></div>'+
+        s.candidates.map(c=>'<div class="card">'+image(c.url)+(c.used?'已采用':btn('dirAdopt','采用该候选替换正式镜',c.id))+'</div>').join('');
+    }
+    node.oninput=e=>{
+      const path=e.target.dataset.path;if(!path)return;
+      const keys=path.split('.'),last=keys.pop(),obj=keys.reduce((o,k)=>o[k],draft);
+      obj[last]=e.target.type==='checkbox'?e.target.checked:e.target.value;
+      if(last==='faceKey'||last==='bodyKey')delete obj.versions;
+      token=null;revision++;find('#dirResult').textContent='已编辑，请重新预览';
+      if(path==='sceneVersion'){
+        const scene=lib.scenes.find(x=>x.id===draft.sceneVersion);
+        if(scene)Object.assign(draft,{sceneKey:scene.sceneKey,layout:scene.layout,masterId:scene.masterId});
+        render();
+      }
+      if(['layout','sceneKey'].includes(path)){draft.sceneVersion='';find('[data-path=sceneVersion]').value=''}
+    };
+    node.onclick=async e=>{
+      const button=e.target.closest('[data-act]');if(!button)return;
+      e.stopPropagation();if(working)return;
+      const {act,key}=button.dataset,s=lib.shots[i],shotId=s.id;
+      if(act==='dirShot'){i=+key;return load()}
+      if(act==='dirAdd'){if(val('dirPerson'))draft.actors.push({slug:val('dirPerson'),start:{},end:{}});return render()}
+      if(act==='dirRemove'){draft.actors.splice(+key,1);return render()}
+      if(act==='dirLeft'){draft.actors.splice(+key-1,0,...draft.actors.splice(+key,1));return render()}
+      const serial=revision;
+      try{
+        working=true;$('#msg').textContent='';
+        if(act==='dirPreview'){
+          const {plan:p,token:t,board}=await send('directionPreview',{shotId,draft});
+          if(!node.isConnected||serial!==revision)return;
+          token=t;
+          find('#dirResult').innerHTML='<h3>预览 · 未生成 · '+esc(p.strategy)+' · '+esc(p.model)+'</h3>'+
+            (board?'<img style="width:100%;height:340px;object-fit:contain" src="'+board+'">':'')+
+            p.actors.map(a=>'<div class="card">'+a.versions.map(v=>image(data.slots.find(t=>t.selected===v)?.versions.find(x=>x.id===v)?.url)).join('')+
+              esc(a.name+' · '+a.outfit+' · 定妆 '+a.anchor+' · '+a.angles.join('/')+' · '+a.versions.join('/')+' · '+Object.values(a.start).join(' / ')+' → '+Object.values(a.end).join(' / '))+'</div>').join('')+
+            '<details><summary>版本与发送字节清单</summary>'+esc(JSON.stringify(p))+'</details>'+
+            '<p class="warn">'+esc(p.warnings.join('；')||'未发现结构跳变 · 视觉仍待比对')+'</p>'+
+            (p.warnings.length?check('dirAccept','确认差异，或返回补过渡',false):'')+(s.saved?.locked?check('dirUnlock','解锁原计划',false):'')+
+            btn('dirSave','确认引用，仅保存')+btn('dirGenerate',s.failed?'仅重试本失败镜 · 1 张':'确认生成本镜候选 · 1 张','','primary');
+          return;
+        }
+        if(act==='dirAdopt'){
+          if(!confirm('替换正式分镜并保留历史？'))return;
+          await send('directionAdopt',{shotId,candidate:key});
+        }else{
+          if(!token)return;
+          if(act==='dirGenerate'&&!confirm('只提交一张候选，可能产生费用，不自动重试。'))return;
+          await send(act==='dirSave'?'directionSave':'directionGenerate',{shotId,token,confirm:true,accept:!!find('#dirAccept')?.checked,unlock:!!find('#dirUnlock')?.checked});
+        }
+        lib=await send('directionList');if(node.isConnected)load();
+      }catch(e){if(node.isConnected)error(e)}
+      finally{working=false}
+    };
+    load();
+  }
   function shots() {
-    return '<p>分镜使用人物当前选中的造型版本。仅保存引用，不会重制关键帧。多人物须选支持多参考图的模型。</p>'+
+    return '<p>分镜使用人物当前选中的造型版本。仅保存引用，不会重制关键帧。多人物请打开导演调度，选择独立多图或合并参考板。</p>'+
       (data.shots.map((sh,i)=>'<div class="card"><b>'+esc(sh.title)+'</b>'+(sh.stale?'<span class="warn"> · 已过期</span>':'')+
       '<p>'+sh.refs.map(r=>esc(r.name)+' · '+esc(look(r.look))+' · '+esc(r.missing?'缺匹配机位或服装':r.version?.slice(0,8)||'缺失')).join('<br>')+'</p>'+
       '<select multiple id="cast'+i+'">'+data.characters.map(c=>option(c.slug,c.name+' · '+(c.identity||c.slug.slice(-5)),sh.refs.some(r=>r.slug===c.slug))).join('')+'</select>'+
@@ -178,7 +271,8 @@
       if(dirty || ['plan','book'].includes(tab)) return;
     }
     $('nav').innerHTML=Object.entries(tabs).map(([k,v])=>btn('tab',v,k,k===tab?'active':'')).join('');
-    $('#body').innerHTML=({cast:casting,repair,qa,plan:editor,book,person:detail,shots})[tab]();
+    $('#body').innerHTML=({cast:casting,repair,qa,plan:editor,book,person:detail,shots,direction:()=>'<div id="direction"></div>'})[tab]();
+    if(tab==='direction')directionPanel().catch(error);
     if($('#batch')) $('#batch').innerHTML=batch();
   }
   async function request(body) {
@@ -499,7 +593,7 @@
       if(e.target.id==='query'||e.target.id==='filter') {query=val('query');filter=val('filter');page=1;people();}
       else mark();
     });
-    chosenSuit=suit||'';chosenPose=pose||'';chosenEmotion=emotion||'';focus=who||'';tab=action==='repairPage'?'repair':who?'person':'cast';
+    chosenSuit=suit||'';chosenPose=pose||'';chosenEmotion=emotion||'';focus=who||'';tab=action==='direction'?'direction':action==='repairPage'?'repair':who?'person':'cast';
     box.addEventListener('change',e=>{if(['suit','pose','emotion'].includes(e.target.id)){chosenSuit=val('suit');chosenPose=val('pose');chosenEmotion=val('emotion');draw()}});
     dialog.showModal();call('open',{projectId,episode:episode||window.VicScope?.episode}).then(()=>{
       if(data?.projectId===projectId&&dialog.open&&['series','episode','angle','fill','trio'].includes(action))planFor(action,who,key,suit);
