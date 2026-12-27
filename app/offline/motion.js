@@ -161,7 +161,7 @@ function create(api,helpers={}){
     const owner=who(p,ep),history=jobs(p,ep);
     if(b.action==='motionList'){
       const sources=inventory(p,ep).map(x=>({id:x.id,number:x.number,kind:x.kind,style:x.style,url:toUI(ctx,x.value.url),cast:Score.voices(x.plan)}));
-      return {sources,models:profiles(cfg),preferred:api.getDramaPrefs(ctx.db,cfg).videoModelKey,camera,mood,busy:busy(p),jobs:history.slice(-20).reverse().map(j=>state(ctx,j))};
+      return {sources,pipeline:!!p.pipeline?.episodes?.[ep],models:profiles(cfg),preferred:api.getDramaPrefs(ctx.db,cfg).videoModelKey,camera,mood,busy:busy(p),jobs:history.slice(-20).reverse().map(j=>state(ctx,j))};
     }
     if(b.action==='motionStatus'){
       const j=history.find(x=>x.id===b.jobId);
@@ -209,6 +209,7 @@ function create(api,helpers={}){
         const stop=require('./pipeline-cut').review(j,script);
         check(!stop,stop);
       }
+      const receipt=script?.beat&&require('./performance-qa').confirm(j,script,b);
       const file=api.mediaFileFromUrl(ctx,j.url);
       check(file&&fs.existsSync(file)&&sha(fs.readFileSync(file))===j.outputHash,'视频已变化');
       const current=inventory(p,ep);
@@ -216,8 +217,12 @@ function create(api,helpers={}){
         const item=current.find(x=>x.id===ref.id);
         check(item&&read(ctx,item).hash===ref.hash,'引用已过期，请重新核对');
       }
-      for(const x of history)if(x.plan.refs[0].shotId===j.plan.refs[0].shotId)x.selected=x===j;
-      ctx.db.save(true);return state(ctx,j);
+      const same=history.filter(x=>x.plan.refs[0].shotId===j.plan.refs[0].shotId);
+      const old=same.map(x=>x.selected),previous=j.performanceReview;
+      if(receipt)j.performanceReview=receipt;
+      for(const x of same)x.selected=x===j;
+      try{ctx.db.save(true)}catch(e){same.forEach((x,i)=>x.selected=old[i]);j.performanceReview=previous;throw e}
+      return state(ctx,j);
     }
     check(b.action==='motionGenerate','未知动态操作');
     const t=tickets.get(b.token);

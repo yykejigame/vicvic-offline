@@ -5,7 +5,7 @@ const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
 const Art=require('./art-direction'),QA=require('./art-review');
-const BUILD='pipeline-14.0-032014';
+const BUILD='performance-15.0-050450';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -826,8 +826,8 @@ function create(api) {
     }
   }
   const director=require('./direction').create(api,{key,analysis,available,anchor,reference,referenceMode,configHash,profile,selection,bySlug,checkShots});
-  const motion=require('./motion').create(api,{directing:director.busy,matchesStyle:director.matchesStyle});
-  const pipeline=require('./pipeline').create(api,{motion,fingerprint,referenceMode,busy:p=>motion.busy(p)||director.busy(p)});
+  const motion=require('./motion').create(api,{directing:p=>director.busy(p)||pipeline.busy(p),matchesStyle:director.matchesStyle});
+  const pipeline=require('./pipeline').create(api,{motion,fingerprint,referenceMode,available,key,busy:p=>motion.busy(p)||director.busy(p)});
   async function keyframe(ctx,cfg,p,shot,prompt,prepared) {
     if(prepared)return director.send(ctx,cfg,p,shot,prepared);
     assert(!director.managed(p,shot),'本镜使用导演调度，请在导演面板确认单镜候选，原镜保留');

@@ -1,0 +1,93 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const dir=path.resolve(process.argv[2]||path.join(__dirname,'../app/offline'));
+const P=require(dir+'/performance'),Q=require(dir+'/performance-qa'),S=require(dir+'/screening');
+const Cut=require(dir+'/pipeline-cut'),Score=require(dir+'/dialogue-score'),role=require(dir+'/role-studio');
+const {sha}=require(dir+'/motion-plan'),{schedule}=require(dir+'/episode-plan'),png=require('./fixture');
+const roster=['甲','乙'].map((name,i)=>({name,slug:'p'+i,look:'日常外套',voice:'轻柔'}));
+const ids=roster.map(c=>c.slug),x={castIds:ids,cast:['甲','乙'],speaker:'乙',line:'停一下。',lineMs:700,start:'街角',action:'收伞',end:'走进门',number:2,seconds:8,scene:'门外'};
+const s={id:'s2',index:2,episode:1,durationSec:8,beat:x};
+const v={id:'ed',ep:1,total:180,roster,keys:{videoModelKey:'wan'},style:'纪实'};
+const base={episode:1,projectId:'p',shotId:s.id,sceneCast:ids,actors:[roster[1]],speakerId:'p1',coverage:'speaker',cue:sha([v.id,x])};
+assert(P.fits(v,x,base));
+assert(!P.fits(v,{...x,line:'另一个版本'},base));
+assert(!P.fits(v,x,{...base,speakerId:'p0'}));
+assert(!P.fits(v,x,{...base,sceneCast:ids.slice(1)}));
+assert(!P.fits(v,x,{...base,actors:roster}));
+assert(!P.fits(v,x,{actors:roster.slice().reverse()}));
+assert(P.fits(v,x,{actors:roster}));
+assert.throws(()=>P.timing(s,{leadMs:7800},700));
+assert.throws(()=>P.timing(s,{leadMs:20},700));
+const ref={id:'pipeline:a',plan:base};
+const d=P.draft({},1,v,s,{},ref);
+assert.equal(d.speech.lines[0].actor,'p1');assert.equal(d.camera,'dialogue');
+assert.equal(d.beats.at(-1).end,8);
+const voiced=P.draft({speechStudio:{takes:[{actor:'p1',id:'w',kind:'voice',text:x.line,duration:1212,voice:'风'}]}},1,v,s,{takeId:'w',leadMs:900},ref);
+assert.equal(voiced.beats[1].start,.9);assert.equal(voiced.beats[1].end,2.2);
+assert.throws(()=>P.draft({},1,v,s,{takeId:'alien'},ref));
+const lip={hasAudio:true,flags:[],lines:[{speaker:'乙',coverage:1,span:.115,offset:40,risks:[]}]};
+const job={id:'take',selected:true,state:'ready',episode:1,plan:{projectId:'p',episode:1,seconds:8,refs:[{shotId:s.id}],speech:{lines:[{name:'乙',slug:'p1',text:x.line,on:400,off:1100}]}},quality:{hasAudio:true,samples:30,lowPct:8,seconds:8},lip,outputHash:'abc'};
+let g=Q.inspect(job,s);assert.equal(g.level,'check');assert(!g.approved);
+const sign={reviewed:true,listened:true,speechReviewed:true,reviewToken:g.token};
+job.performanceReview=Q.confirm(job,s,sign);assert(Q.inspect(job,s).approved);
+for(const offset of [-300,-140,140,300]){
+ lip.lines[0].offset=offset;assert.equal(Q.inspect(job,s).level,'retake');
+ assert.throws(()=>Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token,acceptWarnings:true}));
+}
+lip.lines[0].offset=null;
+assert.equal(Q.inspect(job,s).level,'listen');assert.throws(()=>Q.confirm(job,s,sign));
+assert.throws(()=>Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token}));
+job.performanceReview=Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token,acceptWarnings:true});
+assert(Q.inspect(job,s).approved);
+job.outputHash='changed';assert(!Q.inspect(job,s).approved);
+lip.lines[0].risks=['核对是否由甲误开口'];assert.equal(Q.inspect(job,s).level,'retake');
+job.quality.hasAudio=false;assert(!Q.inspect(job,s).playable);
+job.quality.hasAudio=true;job.quality.lowPct=65;assert(!Q.inspect(job,s).playable);
+job.quality.lowPct=12;job.plan.speech.lines[0].slug='p0';assert(!Q.inspect(job,s).playable);
+job.plan.speech.lines[0].slug='p1';
+console.log('PASS cue/actor scope, dry timing, 140 ms boundary, no estimate, wrong actor, explicit attestation and invalidation');
+const bank={id:'story',sourceText:'原文',studio:{slots:{}},characters:[{slug:'id',name:'阿甲',aliases:['甲']}]};
+bank.studio.slots[role.key('id')]={slug:'id',selected:'main',versions:[{id:'main',status:'success'}]};
+assert.equal(P.findActor(bank,'甲').name,'阿甲');assert(!P.findActor(bank,'阿'));
+const dupe=structuredClone(bank);
+dupe.characters.push({slug:'amb',name:'甲'});dupe.studio.slots.other={slug:'amb',selected:'b'};
+assert.throws(()=>P.findActor(dupe,'甲'));
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vic-scene-'));
+try{
+ const ctx={db:{data:{dramas:{story:bank}}},mediaDir:tmp};
+ const api={mediaFileFromUrl:(c,k)=>path.join(c.mediaDir,k)};
+ const helper={available:()=>true,key:role.key,referenceMode:()=> 'inline',compose:groups=>({buffer:Buffer.concat(groups.flat().map(i=>i.buffer))})};
+ let n=0;
+ for(const angle of ['正面','全身']){
+  const look={angle,outfit:'西装'},key=role.key('id',look),file='p'+(++n)+'.png',buf=png(n);
+  fs.writeFileSync(path.join(tmp,file),buf);
+  bank.studio.slots[key]={key,slug:'id',look,selected:file,versions:[{id:file,anchorId:'main',url:file,outputHash:sha(buf)}]};
+ }
+ const project={id:'p',pipeline:{origin:'story',source:sha('原文'),frames:[]},characters:[],shots:[]};
+ const single={...s,beat:{...x,speaker:'甲'}};
+ const prepare=()=>P.prepare(ctx,api,helper,project,1,v,single,{useLibrary:true},{});
+ const pack=prepare();
+ assert.equal(pack.plan.actors.length,1);assert.equal(pack.plan.bindings.length,2);
+ assert.equal(pack.plan.speakerId,'p0');
+ fs.writeFileSync(path.join(tmp,'p1.png'),png(3));
+ assert.throws(prepare);
+ bank.sourceText='已变化';assert.throws(prepare);
+}finally{fs.rmSync(tmp,{recursive:true,force:true})}
+console.log('PASS unique alias only, scoped face + body, asset and source drift blocked');
+const shots=[],inventory=[],jobs=[];
+let at=0;
+for(const [i,seconds] of schedule(180,23).entries()){
+  const b={...x,number:i+1,at,seconds},shot={...s,id:'s'+i,index:i+1,durationSec:seconds,beat:b};
+  const j=structuredClone(job);j.id='j'+i;j.plan.seconds=j.quality.seconds=seconds;
+  const r={id:'f'+i,hash:'hash'+i,shotId:shot.id};j.plan.refs=[r];j.outputHash='v'+i;
+  shots.push(shot);inventory.push({id:r.id,shotId:r.shotId,value:{url:'f'+i,outputHash:r.hash},plan:{actors:roster}});jobs.push(j);at+=seconds;
+}
+const model={id:'p',motionStudio:{jobs}},edition={...v,count:shots.length};
+const plan=ids=>S.plan(model,edition,shots,inventory,{ids});
+const order=jobs.map(j=>j.id),stub=plan(order);
+assert.equal(stub.notices.length,23);assert.equal(stub.srt.split('-->').length,24);
+assert.throws(()=>Cut.selected(model,edition,shots));
+assert.throws(()=>plan(order.slice(1)));assert.throws(()=>plan([...order].reverse()));
+jobs[0].episode=2;assert.throws(()=>plan(order));jobs[0].episode=1;
+jobs[0].outputHash=jobs[1].outputHash;assert.throws(()=>plan(order));
+console.log('PASS unreviewed preview is distinct from a cut, SRT, missing/reordered/duplicate/cross-episode rejected');

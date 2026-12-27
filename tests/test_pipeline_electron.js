@@ -49,6 +49,16 @@ stub.listen(0,'127.0.0.1',async()=>{
    assert.equal(await panel.locator('aside button').count(),38);
    assert(await panel.getByRole('button',{name:'生成候选成片'}).isDisabled());
    assert(await panel.getByRole('button',{name:'预览动态与对白'}).isDisabled());
+   assert(await panel.getByRole('button',{name:'生成试映版 · 本地'}).isDisabled());
+   assert.match(await panel.locator('section').innerText(),/38 镜对白/);
+   assert.equal(await panel.locator('select').nth(2).inputValue(),'speaker');
+   assert.equal(await panel.locator('aside button').nth(2).getAttribute('data-shot'),'3');
+   await panel.locator('aside button').nth(2).click();
+   await panel.getByText(/镜 3  \/|镜 3 \/ /).first().waitFor();
+   await page.setViewportSize({width:390,height:844});
+   assert(await panel.locator('section').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+   await panel.locator('dialog').screenshot({path:'proof-mobile.png'});
+   await page.setViewportSize({width:1240,height:840});
    await panel.locator('dialog').screenshot({path:'pipeline-tasks.png'});
    await panel.getByRole('button',{name:'关闭',exact:true}).click();await hit('小说流水线');
    await panel.getByText(/已审视频 0\/38/).waitFor();

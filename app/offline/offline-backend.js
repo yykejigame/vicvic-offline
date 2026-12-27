@@ -4241,13 +4241,13 @@ function createServer(options) {
       const rel = p.startsWith('/media/') ? p.slice('/media/'.length) : p.slice('/m/'.length);
       const file = path.join(mediaDir, path.basename(rel));
       if (fs.existsSync(file)) {
-        if (/^motion-[a-zA-Z0-9-]+\.mp4$/.test(path.basename(file))) {
+        if (/^(?:motion|episode-screen|episode-cut)-[a-zA-Z0-9-]+\.mp4$/.test(path.basename(file))) {
           const size=fs.statSync(file).size;
           const range=req.headers.range;
           const m=range&&/^bytes=(\d*)-(\d*)$/.exec(range);
           const start=m?(m[1]?Number(m[1]):Math.max(0,size-Number(m[2]))):0;
           const end=m&&m[1]&&m[2]?Math.min(Number(m[2]),size-1):size-1;
-          if(range&&(!m||start>end||start>=size)){
+          if(range&&(!m||(!m[1]&&!m[2])||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=size)){
             res.writeHead(416,{'Content-Range':'bytes */'+size});res.end();return;
           }
           res.writeHead(range?206:200,{'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Length':end-start+1,

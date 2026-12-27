@@ -56,7 +56,8 @@ function analyze(probe,score,data){
       const gaps=tracked.map(s=>s.poses.find(p=>p.slug===actor.slug)?.gap||0);
       return {name:actor.name,span:quantile(gaps,.9)-quantile(gaps,.1),sync:corr(snd,gaps)};
     });
-    let best={offset:0,corr:corr(snd,mouth)};
+    const zero=corr(snd,mouth);
+    let best={offset:0,corr:zero};
     if(tracked.length>=8&&span>=.022){
       for(let dt=-300;dt<=300;dt+=20){
         const r=corr(tracked.map(s=>amp(s.ms-dt)),mouth);
@@ -70,7 +71,11 @@ function analyze(probe,score,data){
     if(wrong)risks.push('核对是否由'+wrong.name+'误开口');
     if(coverage>=.65&&span>=.025&&best.corr>=.4&&Math.abs(best.offset)>=140)risks.push('疑似嘴部'+(best.offset>0?'滞后':'提前')+Math.abs(best.offset)+' ms');
     if(span>=.025&&coverage>=.65&&best.corr<.25)risks.push('语音与唇部节奏相关性弱');
+    // Preserve the original estimate and warnings. A boundary optimum is not a precise correction.
+    const edge=Math.abs(best.offset)===300;
+    const uncertain=edge||best.corr<.4||coverage<.65||span<.025||tracked.length<8;
     return {speaker:l.name,side:l.side,start:l.on,end:l.off,coverage,span,risks,
+      tracked:tracked.length,correlation:round(best.corr),zeroCorrelation:round(zero),edge,uncertain,
       offset:coverage>=.65&&span>=.025&&tracked.length>=8&&best.corr>=.4?best.offset:null};
   });
   const idle=rows.filter(s=>!score.lines.some(l=>s.ms>=l.on-80&&s.ms<=l.off+100));

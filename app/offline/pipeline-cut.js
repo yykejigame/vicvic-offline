@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {promisify}=require('node:util'),run=promisify(require('node:child_process').execFile);
 const {sha,check}=require('./motion-plan'),{ffmpeg}=require('./dialogue-review');
+const QA=require('./performance-qa');
 function review(j,s){
   const q=j?.quality;
   if(!j||j.state!=='ready'||j.stale)return '请审看有效的真实动态候选';
@@ -22,6 +23,7 @@ function selected(p,edition,shots){
     const j=rows[0];
     check(rows.length===1&&j.state==='ready'&&!j.stale&&j.plan.projectId===p.id&&j.plan.episode===edition.ep,prefix+'请审看并选用真实动态候选');
     const stop=review(j,s);check(!stop,prefix+stop);
+    const gate=QA.inspect(j,s);check(gate.approved,prefix+gate.advice);
     check(!hashes.has(j.outputHash),prefix+'与其他镜头重复');
     hashes.add(j.outputHash);
 

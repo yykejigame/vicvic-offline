@@ -360,7 +360,7 @@
           '<small>'+esc(new Date(j.created).toLocaleString())+' · '+esc(j.note||'')+'</small>'+
           (j.canResume?btn('moRefresh','只查询原任务 · 不重发',j.id):'')+
           (j.state==='ready'&&j.url?.startsWith(base()+'/media/')?'<div class="moPair"><video controls preload="metadata" playsinline src="'+esc(j.url)+'"></video><div>'+
-            lipReview(j)+quality(j.quality)+(j.selected?'<b>已标记选用</b>':j.stale?'<b>历史候选</b>':btn('moSelect','标记选用 · 不覆盖成片',j.id))+'</div></div>':'')+
+            lipReview(j)+quality(j.quality)+(lib.pipeline?btn('moPipeline','在小说流水线复听与选用',String(p.refs[0].number)):(j.selected?'<b>已标记选用</b>':j.stale?'<b>历史候选</b>':btn('moSelect','标记选用 · 不覆盖成片',j.id)))+'</div></div>':'')+
           '<details><summary>动作时间线</summary>'+p.beats.map(x=>'<p>'+x.start+'–'+x.end+'s　'+esc(x.action)+'</p>').join('')+'</details></article>';
       }).join('')||'<small>暂无视频候选</small>';
       clearTimeout(timer);
@@ -459,6 +459,8 @@
           await send('motionGenerate',{token:t,confirm:true,confirmAudio:!!draft.speech,accept:!!find('#moAccept')?.checked});
         }else if(act==='moRefresh'){
           await send('motionRefresh',{jobId:key,confirm:true});
+        }else if(act==='moPipeline'){
+          const num=Number(key);dialog.close();window.VicPipeline.open(projectId,episode,num);return;
         }else if(act==='moSelect'){
           if(!confirm('已核对口型、声音、人物与动作，只标记选用，不覆盖原图或影片？'))return;
           await send('motionSelect',{jobId:key,confirm:true,reviewed:true,speechReviewed:true});

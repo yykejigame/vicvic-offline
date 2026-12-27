@@ -4,9 +4,11 @@ const Scope=require('./project-scope'),Book=require('./role-director'),E=require
 const {sha,check}=require('./motion-plan');
 const cap=require('./motion-transport').capability;
 const production=require('./pipeline-cut');
+const Perform=require('./performance'),QA=require('./performance-qa');
 
 function create(api,H){
-  const live=new Set(),tickets=new Map();
+  const live=new Set(),tickets=new Map(),progress=new Map();
+  const Screen=require('./screening');
   const scope=()=>Scope.current()||{};
   const owner=(p,ep)=>sha([Scope.boot,scope().w,scope().active?.epoch,p.id,ep]);
   const text=p=>Book.source(p,null).text;
@@ -76,16 +78,24 @@ function create(api,H){
       const available=H.motion.inventory(p,ep);
       result.locked=episode;
       result.tasks=shots(p,ep).map(s=>{
-        const frames=available.filter(x=>x.shotId===s.id&&x.plan?.actors?.map(a=>a.slug).join('|')===s.beat.castIds.join('|'));
+        const frames=available.filter(x=>x.shotId===s.id&&Perform.fits(episode,s.beat,x.plan));
         const video=jobs.filter(j=>j.episode===ep&&j.plan.refs[0].shotId===s.id);
         const takes=video.map(j=>{
           const state=H.motion.state(ctx,j);
           const blocked=production.review(j,s);
-          return {id:j.id,state:state.state,selected:state.selected,url:state.url,quality:state.quality,lip:state.lip,note:state.note,blocked};
+          return {id:j.id,state:state.state,selected:state.selected,url:state.url,quality:state.quality,lip:state.lip,note:state.note,blocked,
+            gate:QA.inspect(j,s),coverage:j.plan.speech?.cast?.length||j.plan.people?.length,
+            cue:j.plan.speech?.lines?.map(l=>({start:l.on,end:l.off,measured:!!l.take}))||[]};
         });
-        return {id:s.id,...s.beat,frames:frames.map(f=>({id:f.id,url:media(ctx,f.value.url),kind:f.kind})),
+        const speaker=Perform.speaker(episode,s.beat);
+        const voices=(p.speechStudio?.takes||[]).filter(t=>t.kind==='voice'&&speaker&&t.actor===speaker.slug&&t.text===s.beat.line)
+          .map(t=>({id:t.id,label:t.voice+' v'+t.version+' · '+t.duration+'ms'}));
+        return {id:s.id,...s.beat,voices,frames:frames.map(f=>({id:f.id,url:media(ctx,f.value.url),kind:f.kind,coverage:f.plan?.coverage||'ensemble',links:f.plan?.bindings?.length||0})),
           takes,job:takes.find(j=>j.selected)||takes.at(-1)};
       });
+      result.qa=QA.summary(result.tasks);
+      result.screening=progress.get(p.id)||null;
+      result.screenings=(lib.screenings||[]).filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
       result.cuts=lib.cuts.filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
     }
     return result;
@@ -159,52 +169,15 @@ function create(api,H){
     const model={...m.profiles.image,size:'1152x2048'};
     check(api.profileReady(model),'请配置图片模型');
     check(!Object.keys(model.extraBody||{}).some(k=>['model','prompt','image','n','size'].includes(k)),'请移除冲突的图片参数');
-    const x=s.beat;
-    const actors=x.castIds.map((slug,i)=>{
-      const c=v.roster.find(a=>a.slug===slug);
-      const side=(x.cast.length===1?'中':x.cast.length===2?'左右':'左中右')[i];
-      return {...c,start:{side,pose:x.start},end:{side,pose:x.start},action:x.action};
-    });
-    const candidates=p.pipeline.frames.filter(f=>f.ep===ep&&f.shotId!==s.id&&f.plan.actors.length===actors.length&&f.plan.actors.every((a,i)=>a.slug===actors[i].slug));
-    const source=b.referenceId?candidates.find(r=>r.id===b.referenceId):candidates.at(-1);
-    check(!b.referenceId||source,'请核对同组演员参考图');
-    let reference=null;
-    if(source){
-      const file=api.mediaFileFromUrl(ctx,source.url);
-      check(file&&H.referenceMode(model)==='inline','请换支持本机参考图的模型');
-      const buffer=fs.readFileSync(file);
-      check(sha(buffer)===source.outputHash,'参考图已变化');
-      reference={buffer,mime:source.mime,strict:true};
-    }
-    const plan={episode:ep,projectId:p.id,shotId:s.id,actors,source:sha([v.id,x]),sceneKey:x.scene};
-    const prompt=['9:16 竖屏真人短剧，单一摄影画面，不是拼贴、分镜板或海报。',s.imagePrompt,
-      ...actors.map(a=>a.start.side+'侧'+a.name+'：'+a.look),
-      source?'参考只保持相同演员和衣装；按新场景重新构图。':'这是本组演员的试拍首帧，保持面部清晰。',
-      x.line?x.speaker+'即将说话，嘴部无遮挡。':'',
-      '只拍动作开始前，真实空间和道具，不画文字、字幕、水印或额外人物。'].join(' ');
-    return {model,plan,reference,prompt,source,digest:sha([model,plan,prompt,source?.outputHash])};
+    return Perform.prepare(ctx,api,H,p,ep,v,s,b,model);
   }
-  function motionDraft(p,ep,b){
+  function motionDraft(ctx,p,ep,b){
     const v=current(p,ep),s=shots(p,ep).find(r=>r.id===b.shotId);
     check(v&&s?.beat,'镜头不属于当前集');
-    const x=s.beat,n=x.seconds;
-    const voice=v.roster.find(c=>c.name===x.speaker);
-    const a=x.number===1?1:Math.round(n*.2),z=x.number===1?3:Math.round(n*.75);
-    // The first image already encodes the pose. Do not restage that pose for the first second.
-    const startMs=Math.min(800,n*1000-x.lineMs-100);
-    const speech=voice?{mode:'native',auto:false,lines:[{actor:voice.slug,text:x.line,voice:voice.voice,
-      startMs,durationMs:x.lineMs,emotion:'自然、贴合剧情'}]}:{mode:'silent',lines:[]};
-    const speaker=voice?voice.name+'保持正面或四分之三侧脸，先吸气开唇，首音与开口同时；说话时动作不停。':'';
-    const move=[
-      '从首图姿势立即启动这一动作：'+x.action+'。肩背带动上身转移重心，手臂沿明确轨迹移向动作目标。'+speaker,
-      '连续完成刚才的动作，不要重复起手。躯干和前臂发生清楚位移，手指与已有道具接触关系随之改变，衣料产生惯性。',
-      '顺势达到结果：'+x.end+'。身体随惯性回稳，视线跟随结果，手势逐渐收住，直到最后一帧仍在表演。'
-    ];
-    const first=b.first||'pipeline:'+p.pipeline.frames.findLast(f=>f.ep===ep&&f.shotId===s.id)?.id;
-    return {first,modelKey:b.videoModelKey||v.keys.videoModelKey,mode:'first',seconds:n,resolution:'720P',camera:'track',acting:'natural',speech,
-      ambient:v.style+'。保持空间、光线与人物衣装，保留自然环境变化。不加音乐或字幕。',
-      bridge:'从这一镜的首帧连续演到落点，不跳轴，不自行切镜。场景：'+x.scene,
-      beats:[{start:0,end:a,action:move[0]},{start:a,end:z,action:move[1]},{start:z,end:n,action:move[2]}]};
+    const frames=H.motion.inventory(p,ep).filter(t=>t.shotId===s.id&&Perform.fits(v,s.beat,t.plan));
+    const chosen=b.first?frames.find(t=>t.id===b.first):frames.at(-1);
+    check(chosen,'请先核对本镜首帧及出镜顺序');
+    return Perform.draft(p,ep,v,s,b,chosen);
   }
   async function endpoint(ctx,cfg,b){
     const {p,ep}=scope(),act=b.action;
@@ -214,6 +187,7 @@ function create(api,H){
     check(p.pipeline&&!scope().foreign,'请先在对话中继续本制作版');
     const lib=p.pipeline;
     check(lib.source===sha(text(p)),'原文已变化，请建立独立制作版');
+    if(act==='pipelineProgress')return progress.get(p.id)||{};
     if(act==='pipelineSample'){
       const {plan,m,args,digest}=design(ctx,cfg,p,b);
       const token=offer(p,ep,'编排',args,digest);
@@ -222,15 +196,13 @@ function create(api,H){
     }
     if(act==='pipelineFramePreview'){
       const a=frame(ctx,cfg,p,ep,b);
-      return {token:offer(p,ep,'首帧',{shotId:b.shotId,imageModelKey:b.imageModelKey,referenceId:b.referenceId},a.digest),
+      return {token:offer(p,ep,'首帧',{shotId:b.shotId,imageModelKey:b.imageModelKey,referenceId:b.referenceId,coverage:b.coverage,useLibrary:b.useLibrary===true},a.digest),
         needsCheck:lib.attempts.findLast(x=>x.digest===a.digest&&x.kind==='首帧'&&x.ep===ep)?.state==='hold',
-        prompt:a.prompt,model:a.model.model,ref:media(ctx,a.source?.url),shotId:b.shotId};
+        prompt:a.prompt,model:a.model.model,ref:media(ctx,a.source?.url),shotId:b.shotId,
+        coverage:a.plan.coverage,refs:a.sources.map(x=>media(ctx,x.url)),visible:a.plan.actors.length};
     }
     if(act==='pipelineMotionPreview'){
-      const draft=motionDraft(p,ep,b);
-      const source=H.motion.inventory(p,ep).find(x=>x.id===draft.first&&x.shotId===b.shotId);
-      const actors=shots(p,ep).find(s=>s.id===b.shotId)?.beat.castIds;
-      check(source?.plan?.actors?.map(x=>x.slug).join('|')===actors.join('|'),'请先核对本镜首帧及出镜顺序');
+      const draft=motionDraft(ctx,p,ep,b);
       const out=H.motion.endpoint(ctx,cfg,p,{...b,action:'motionPreview',draft});
       check(out.plan.refs[0].shotId===b.shotId,'请核对关键帧对应的镜头');
       return out;
@@ -277,6 +249,24 @@ function create(api,H){
         return {id:f.id,url:media(ctx,f.url),outputHash};
       });
     }
+    if(act==='pipelineScreen'){
+      check(b.confirm===true&&b.rev===lib.rev,'请刷新并确认试映镜表');
+      const make=()=>Screen.plan(p,current(p,ep),shots(p,ep),H.motion.inventory(p,ep),b);
+      const queue=make();
+      check(!queue.notices.length||b.screenOnly===true,'含未审镜头，仅供试映，须单独确认');
+      const same=lib.screenings?.find(r=>r.digest===queue.digest);
+      if(same){Screen.media(ctx,api,same.url,same.outputHash);return {url:media(ctx,same.url),seconds:same.seconds,reused:true}}
+      live.add(p.id);
+      const tick=(finished,total)=>progress.set(p.id,{finished,total,ep});
+      tick(0,queue.entries.length);
+      try{
+        const result=await Screen.render(ctx,api,queue,tick,()=>make().digest);
+        (lib.screenings??=[]).push({...result,ep});
+        try{save(ctx,p)}catch(e){lib.screenings.pop();throw e}
+        return {url:media(ctx,result.url),seconds:result.seconds,notices:result.notices.length};
+      }catch(e){if(e?.code)throw Error('本机试映编码失败，请检查 FFmpeg、空间及文件完整性');throw e}
+      finally{live.delete(p.id);progress.delete(p.id)}
+    }
     if(act==='pipelineCut'){
       check(b.confirm===true&&lib.rev===b.rev,'请核对最新版本');
       live.add(p.id);
@@ -290,6 +280,20 @@ function create(api,H){
     throw Error('未知小说制作操作');
   }
   function chat(p,t){
+    if(p?.pipeline&&t.length<120&&/口型|嘴形|嘴型|重拍|复听|审片|试映|镜头体检/.test(t)){
+      const ep=scope().ep,v=current(p,ep);
+      if(v){
+        const table=shots(p,ep),rows=table.map(s=>{
+          const jobs=(p.motionStudio?.jobs||[]).filter(j=>j.episode===ep&&j.plan.refs[0].shotId===s.id);
+          const j=jobs.find(x=>x.selected)||jobs.at(-1);
+          return {...s.beat,job:j&&{...j,gate:QA.inspect(j,s)}};
+        });
+        const q=QA.summary(rows),num=Number(/第\s*(\d+)\s*镜/.exec(t)?.[1]);
+        const one=rows.find(r=>r.number===num);
+        const line=one?'第 '+num+' 镜：'+(one.job?.gate.advice||'待试拍')+'。':'';
+        return p.title+' · 第 '+ep+' 集。'+line+'共 '+q.total+' 镜，'+q.spoken+' 镜对白，检测提醒 '+q.alerts+' 镜。优先重拍：'+(q.retake.join('、')||'无')+'。打开「小说流水线 → 试拍与成片」逐镜复听或只出试映版。本次未提交生成。';
+      }
+    }
     if(p?.pipeline&&/^(确认|确认进入下一步|继续|下一步|全部生成|批量生成|开始生成)[。！! ]*$/.test(t))
       return '本项目使用小说流水线。请在分镜审稿中锁定，再到试拍与成片选具体镜头；没有提交整批任务。';
     if(t.length>140||!/流水线|开场钩子|前[五5]秒|[三五35]\s*分钟.{0,12}(?:改编|编排|短剧)|(?:改编|编排).{0,10}[三五35]\s*分钟/.test(t))return;
