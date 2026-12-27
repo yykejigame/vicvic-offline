@@ -5,7 +5,7 @@ const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
 const Art=require('./art-direction'),QA=require('./art-review');
-const BUILD='art-11.0-202115';
+const BUILD='motion-12.0-232357';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -675,6 +675,8 @@ function create(api) {
     let p=b.projectId?ctx.db.data.dramas[b.projectId]:null;
     if(!b.projectId && b.action==='open' && ss?.plan) p=ss.projectId?ctx.db.data.dramas[ss.projectId]:api.ensureDramaProjectForSession(ctx.db,cfg,ss);
     assert(p?.id && (p.id===b.projectId || !b.projectId && b.action==='open'),'请先创建或选择短剧项目');
+    if(b.action?.startsWith('motion'))return motion.endpoint(ctx,cfg,p,b);
+    if(motion.busy(p)&&!['atlas','open','directionList','directionPreview'].includes(b.action))throw Error('真实动态任务进行中，请等待候选返回');
     if(b.action?.startsWith('direction'))return director.endpoint(ctx,cfg,p,b);
     if(b.action==='atlas'){
       const copy={...p,characters:structuredClone(p.characters),assets:{...p.assets,character:structuredClone(p.assets?.character||[])},studio:p.studio&&{...p.studio,plan:null,book:null}};
@@ -753,6 +755,9 @@ function create(api) {
       }
     }
     const project=ctx.db.data.dramas[sess?.projectId];
+    const motionReply=motion.chat(ctx,cfg,project,t);
+    if(motionReply)return api.buildDramaReply({text:motionReply});
+    if(motion.busy(project)&&/确认|重绘|重做|重新|生成|重试|开始|执行/.test(t))return api.buildDramaReply({text:'真实动态生成中，请在「真实动态」查看进度，未发起新的生成。'});
     const directed=director.chat(ctx,cfg,project,t);
     if(directed)return api.buildDramaReply({text:directed});
     if(project?.studio&&/^(预览)?旧项目智能修复$/.test(t)){
@@ -817,6 +822,7 @@ function create(api) {
     }
   }
   const director=require('./direction').create(api,{key,analysis,available,anchor,reference,referenceMode,configHash,profile,selection,bySlug,checkShots});
+  const motion=require('./motion').create(api,{directing:director.busy,matchesStyle:director.matchesStyle});
   async function keyframe(ctx,cfg,p,shot,prompt,prepared) {
     if(prepared)return director.send(ctx,cfg,p,shot,prepared);
     assert(!director.managed(p,shot),'本镜使用导演调度，请在导演面板确认单镜候选，原镜保留');
@@ -881,6 +887,6 @@ function create(api) {
     return result;
   }
   const requiresDirection=(p,s)=>p.studio&&(director.managed(p,s)||selection(p,s).length>1||!p.studio.bindings[C.bindingKey(s)]&&!!(s.roleRefs?.length||s.archivedRoleRefs?.length));
-  return {published,chat,endpoint,requiresDirection,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD};
+  return {published,chat,endpoint,requiresDirection,summary,describe,checkShots,projectRoster,keyframe,capture,legacyReference,BUILD,motionBusy:motion.busy};
 }
 module.exports={create,summary,coverage,referenceMode,key};

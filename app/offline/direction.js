@@ -284,6 +284,6 @@ function create(api,helpers){
       ctx.db.save();throw Error('本镜生成失败，未自动重试；请检查模型与额度');
     }finally{running.delete(p.id)}
   }
-  return {endpoint,send,chat,managed:(p,s)=>!!state(p).records[key(s)]};
+  return {endpoint,send,chat,matchesStyle,busy:p=>running.has(p.id),managed:(p,s)=>!!state(p).records[key(s)]};
 }
 module.exports={create,continuity,compose};

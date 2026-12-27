@@ -13,7 +13,7 @@
   const look=x=>x?[x.outfit,x.angle,x.expression,x.pose||'站立'].join(' · '):'基础定妆照';
   const states={archived:'只读 · 已作废',running:'执行中',paused:'已暂停',waiting:'等待',cancelled:'已取消',cancelling:'等待在途任务',failed:'失败',success:'成功',
     noop:'无新增',preview:'待确认',complete:'已完成',expired:'已过期',missing:'缺原文',partial:'仅部分原文',interrupted:'已中断',reuse:'精确复用'};
-  const tabs={cast:'分集选角',repair:'旧项目智能修复',plan:'造型预算',qa:'一致性质检',person:'人物与版本',book:'全书提取',shots:'分镜引用',direction:'导演调度'};
+  const tabs={cast:'分集选角',repair:'旧项目智能修复',plan:'造型预算',qa:'一致性质检',person:'人物与版本',book:'全书提取',shots:'分镜引用',direction:'导演调度',motion:'真实动态'};
   let host,box,dialog,data,tab,focus,filter,query,page,tick,refreshBar,busy,epoch=0,polling=false,dirty=false;
   const $=s=>box.querySelector(s);
   const val=id=>$('#'+id)?.value||'';
@@ -35,8 +35,11 @@
     bar.querySelector('.vv-step-top')?.appendChild(el);
     const dir=el.cloneNode(false);dir.id='vv-direction';dir.textContent='导演调度';
     dir.onclick=()=>open(state?.projectId,state?.episode,null,'direction');el.after(dir);
+    const mv=el.cloneNode(false);mv.id='vv-motion';mv.textContent='真实动态';
+    mv.onclick=()=>open(state?.projectId,state?.episode,null,'motion');dir.after(mv);
   }
   const styles=[
+    '#motion{overflow-wrap:anywhere}#motion select,#motion input,#motion textarea{max-width:100%;min-width:0}#motion .grid,.moPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#motion .moImage{display:flex;align-items:center;gap:10px;background:var(--soft);padding:10px;border-radius:10px}#motion .moImage img{width:67px;height:104px;object-fit:contain}.moBeat{display:grid;grid-template-columns:50px 68px minmax(0,1fr);align-items:center;gap:9px}.moBeat textarea{resize:vertical}#motion video{display:block;width:100%;max-height:390px;object-fit:contain;background:#17151b;border-radius:8px}.take{display:block;height:auto}.take .moPair{margin:10px 0}.movement{display:flex;flex-wrap:wrap;align-items:end;gap:3px;margin:8px 0}.movement button{font-size:11px;min-width:28px;padding:3px}.movement i{display:block;width:14px;margin:0 auto 4px;border-radius:3px}.motionQA{margin-bottom:10px}.motionQA details{margin:8px 0}#motion h3{margin-top:10px}@media(max-width:760px){main:has(#motion){grid-template-columns:minmax(0,1fr)}main:has(#motion) aside{display:none}#motion .grid,#motion .moPair{grid-template-columns:minmax(0,1fr)}.moBeat{grid-template-columns:auto 85px;gap:2px}.moBeat textarea{grid-column:1/-1}}',
     '.art{background:var(--soft)}.art .row{gap:6px}.art #artMode{margin-left:auto;color:var(--accent);font-size:12px}.artPresets,.artTools{margin:10px 0}.artPresets button{flex:1 1 100px}.artPresets button.active{background:var(--accent);color:white}.art details,.art small,.art label:has(input[type=checkbox]){margin:6px 0}.art details summary{font-weight:600;padding:4px 0}.artCandidate{display:grid;grid-template-columns:minmax(105px,30%) minmax(0,1fr);gap:12px}.artCandidate img{width:100%;height:auto;max-height:360px;object-fit:contain}.artQA{padding:8px 0}.artQA small{margin:5px 0}#direction{overflow-wrap:anywhere}#direction .grid{grid-template-columns:repeat(2,minmax(0,1fr))}#direction input,#direction select{min-width:0}#direction button{white-space:normal;max-width:100%}@media(max-width:760px){main:has(#direction){grid-template-columns:minmax(0,1fr)}main:has(#direction) aside{display:none}#direction .grid,.artCandidate{grid-template-columns:minmax(0,1fr)}.artPresets button{flex:1 1 40%}}',
     ':host{color-scheme:light dark}*{box-sizing:border-box}dialog{--fg:#252230;--sub:#686074;--line:#e8e4ed;--bg:#fff;--soft:#f8f6fc;--accent:#7136d5;background:var(--bg);color:var(--fg);border:1px solid var(--line);width:min(1110px,96vw);height:min(830px,94vh);max-width:none;max-height:none;border-radius:18px;padding:0;box-shadow:0 16px 70px #27154336;font:13px/1.55 -apple-system,system-ui,sans-serif}',
     'dialog::backdrop{background:#221b394d}@media(prefers-color-scheme:dark){dialog{--fg:#eee9f6;--sub:#b8b0c9;--line:#40394d;--bg:#201d28;--soft:#292532;--accent:#bd9bff}}',
@@ -156,6 +159,150 @@
       (b.state==='running'?btn('pauseBook','暂停'):'')+(['paused','interrupted'].includes(b.state)?btn('resumeBook','继续'):'')+
       (b.failed && b.state!=='running'?btn('retryBook','重试失败段'):'')+(['running','paused','interrupted'].includes(b.state)?btn('cancelBook','取消后续段'):'')+'</div>'+
       d.chunks.map(x=>'<div class="job">'+esc(d.chapters[x.chapter]?.title||'章节未标注')+' · '+x.start+'–'+x.end+' · '+states[x.state]+' · 尝试 '+x.attempts+'</div>').join('');
+  }
+  async function motionPanel(){
+    const root=$('#motion');
+    const {projectId,episode}=data;
+    const send=(action,params={})=>request({action,projectId,episode,...params});
+    let lib=await send('motionList');
+    if(!root.isConnected)return;
+    const find=s=>root.querySelector(s);
+    const rows=lib.sources;
+    const select=(k,label,items,v)=>'<label>'+esc(label)+'<select data-m="'+k+'">'+items.map(([id,t])=>option(id,t,id===v)).join('')+'</select></label>';
+    const area=(k,label,v)=>'<label>'+esc(label)+'<textarea data-m="'+k+'" maxlength="250" rows="2">'+esc(v)+'</textarea></label>';
+    const sourceLabel=x=>'镜 '+x.number+' · '+(x.kind==='candidate'?'候选':'正式')+(x.style?' · '+x.style:'')+' / '+x.id.slice(-5);
+    const draft={modelKey:lib.preferred,first:rows[0]?.id||'',last:'',camera:'follow',acting:'natural',seconds:8,
+      resolution:'720P',mode:'pair',ambient:'保持原有光线、服装、道具和空间方位，衣褶和天气随时间自然变化。',
+      bridge:'手部接触和重心转移必须可见，桌面道具保持在同一位置。'};
+    function cap(){return lib.models.find(x=>x.key===draft.modelKey)||{}}
+    function later(){return rows.filter(x=>x.number>(rows.find(y=>y.id===draft.first)?.number||0))}
+    function resetConfig(){
+      const m=cap(),dur=m.durations||[],res=m.resolutions||[];
+      if(!later().some(x=>x.id===draft.last))draft.last=later()[0]?.id||'';
+      draft.mode=m.pairs&&draft.last?'pair':'first';
+      if(!dur.includes(draft.seconds))draft.seconds=dur[0];
+      if(!res.includes(draft.resolution))draft.resolution=res[0];
+    }
+    let token='',serial=0,working=false,timer;
+    const reset=()=>{serial++;token='';const n=find('#motionPreview');if(n)n.textContent='参数已修改，请重新预览。'};
+    function quality(q){
+      if(!q)return '';
+      const details=Number.isFinite(q.seconds)?'<p>'+q.width+' × '+q.height+' · '+q.seconds+' 秒 · '+q.fps+' fps · '+q.samples+' 个采样间隔</p>'+
+        '<b>低变化时间 '+q.lowPct+'%</b> · 补偿轻微推拉后估计'+
+        '<div class="movement">'+q.bars.map((b,i)=>b?'<button type="button" data-jump="'+i+'" title="定位到 '+i+' 秒，局部变化峰值 '+b.peak+'%"><i style="height:'+Math.max(3,Math.min(40,b.peak))+'px;background:'+(b.cut?'#ba6325':'var(--accent)')+'"></i>'+i+'s</button>':'').join('')+'</div>'+
+        '<small>点柱形定位。高柱代表画面变化，不代表人物表演正确。橙色提示突变。</small>'+
+        '<details><summary>起止误差与逐秒检测</summary><p>首帧差异 '+(q.startError??'—')+' · 尾帧差异 '+(q.endError??'—')+'（平均灰度差，非身份分）</p>'+
+        q.detections.map(d=>'<span>'+d.ms/1000+'s · 脸 '+(d.faces??'—')+' / 手 '+(d.hands??'—')+'　</span>').join('')+'</details>':'';
+      return '<div class="motionQA"><b>动态检查 · 仍需目检</b>'+details+q.flags.map(f=>'<p class="warn">'+esc(f)+'</p>').join('')+
+        '<small>'+esc(q.manual.join('；'))+'</small></div>';
+    }
+    function displayJobs(){
+      const n=find('#motionJobs');if(!n)return;
+      n.innerHTML=lib.jobs.map(j=>{
+        const p=j.plan;
+        return '<article class="card take"><b>'+esc(j.label)+' · '+p.refs.map(r=>'镜 '+r.number).join(' → ')+' · '+esc(p.model)+' · '+p.seconds+' 秒</b>'+
+          '<small>'+esc(new Date(j.created).toLocaleString())+' · '+esc(j.note||'')+'</small>'+
+          (j.canResume?btn('moRefresh','只查询原任务 · 不重发',j.id):'')+
+          (j.state==='ready'&&j.url?.startsWith(base()+'/media/')?'<div class="moPair"><video controls preload="metadata" playsinline src="'+esc(j.url)+'"></video><div>'+
+            quality(j.quality)+(j.selected?'<b>已标记选用</b>':j.stale?'<b>历史候选</b>':btn('moSelect','标记选用 · 不覆盖成片',j.id))+'</div></div>':'')+
+          '<details><summary>动作时间线</summary>'+p.beats.map(x=>'<p>'+x.start+'–'+x.end+'s　'+esc(x.action)+'</p>').join('')+'</details></article>';
+      }).join('')||'<small>暂无视频候选</small>';
+      clearTimeout(timer);
+      if(lib.jobs.some(j=>['submitting','waiting','downloading','checking'].includes(j.state)))timer=setTimeout(refresh,3500);
+    }
+    async function refresh(){
+      if(!root.isConnected)return;
+      try{
+        const now=await send('motionList');if(!root.isConnected)return;
+        const delta=JSON.stringify(now.jobs)!==JSON.stringify(lib.jobs);
+        lib.jobs=now.jobs;lib.busy=now.busy;
+        if(delta)displayJobs();else if(now.jobs.some(j=>['submitting','waiting','downloading','checking'].includes(j.state)))timer=setTimeout(refresh,3500);
+      }catch(e){if(root.isConnected)error(e)}
+    }
+    function showFrames(){
+      const a=rows.find(x=>x.id===draft.first),b=later().find(x=>x.id===draft.last);
+      const pic=(src,label)=>'<div class="moImage">'+(src?image(src.url):'')+'<div><b>'+label+'</b><small>'+esc(src?sourceLabel(src):'使用文字调度')+'</small></div></div>';
+      return '<div class="moPair">'+pic(a,'首帧')+pic(b,draft.mode==='pair'?'尾帧':'仅参照结束动作，不传图')+'</div>';
+    }
+    function render(){
+      serial++;token='';
+      const m=cap();
+      root.innerHTML='<h3>'+esc(data.title)+' · 第 '+episode+' 集 · 真实动态</h3>'+
+        '<small>只生成一段独立视频候选，不启动整批、不推进制作步骤。关闭面板后仍可在这里查看进度。</small>'+
+        (rows.length?'<div class="card"><div class="grid">'+select('modelKey','视频模型 · 仅本次',lib.models.map(x=>[x.key,x.label]),draft.modelKey)+
+        select('mode','帧控制',[['first','首帧驱动'],...m.pairs&&draft.last?[['pair','锁定首尾帧']]:[]],draft.mode)+'</div>'+
+        (m.ok?'':'<p class="warn">'+esc(m.reason||'请检查模型配置')+'</p>')+
+        '<div class="grid">'+select('first','起始镜头',rows.map(x=>[x.id,sourceLabel(x)]),draft.first)+select('last','结束镜头',[['','不指定'],...later().map(x=>[x.id,sourceLabel(x)])],draft.last)+'</div>'+
+        showFrames()+'<p>将向所选服务发送 '+(draft.mode==='pair'?'首尾两张图片':'第一张图片')+'。特写动作写入时间线，不混传第三张图。</p>'+
+        '<div class="grid">'+select('seconds','时长',(m.durations||[]).map(x=>[x,x+' 秒']),draft.seconds)+
+        select('resolution','分辨率（自适应画幅）',(m.resolutions||[]).map(x=>[x,x]),draft.resolution)+
+        select('camera','摄影机',[['follow','跟随动作'],['observe','固定机位'],['track','同侧横移']],draft.camera)+
+        select('acting','人物表演',[['natural','自然细节'],['light','温暖轻松'],['tense','克制紧张']],draft.acting)+'</div>'+
+        area('bridge','过渡特写 · 视线、用手、重心和道具',draft.bridge)+area('ambient','场景 · 光线与背景动态',draft.ambient)+
+        '<div id="moBeats"></div><div class="row">'+btn('moPreview','预览时间线 · 不生成','','primary',!m.ok)+btn('moReset','重排动作段')+'</div><div id="motionPreview"></div></div>':
+        '<p>本集没有可用的正式关键帧或已核对的分镜候选。请先在导演调度生成候选。</p>')+
+        '<div class="row"><h3>动态候选</h3>'+btn('moList','刷新状态')+'</div><div id="motionJobs"></div>';
+      displayJobs();timeline();
+    }
+    function timeline(){
+      const n=find('#moBeats');if(!n)return;
+      n.innerHTML=(draft.beats||[]).map((v,i)=>'<div class="moBeat"><b>'+v.start+'s → </b><input aria-label="第 '+(i+1)+' 段结束秒数" data-end="'+i+'" type="number" value="'+v.end+'" min="0.1" max="'+draft.seconds+'" step=".1" '+(i===draft.beats.length-1?'readonly':'')+'><textarea aria-label="第 '+(i+1)+' 段动作" data-beat="'+i+'" maxlength="400" rows="2">'+esc(v.action)+'</textarea></div>').join('');
+    }
+    root.oninput=e=>{
+      e.stopPropagation();
+      const {m,end,beat}=e.target.dataset;
+      if(m){
+        draft[m]=m==='seconds'?+e.target.value:e.target.value;
+        reset();
+        if(['modelKey','first','last','seconds','mode'].includes(m)){
+          if(m==='last'&&!draft.last)draft.mode='first';
+          else if(m!=='mode'&&m!=='seconds')resetConfig();
+          delete draft.beats;render();
+        }
+      }else if(beat!==undefined){draft.beats[+beat].action=e.target.value;reset()}
+      else if(end!==undefined){const i=+end;draft.beats[i].end=+e.target.value;if(draft.beats[i+1])draft.beats[i+1].start=+e.target.value;reset()}
+    };
+    root.onchange=e=>{if(e.target.dataset.end!==undefined)timeline()};
+    root.onclick=async e=>{
+      e.stopPropagation();
+      const seek=e.target.closest('[data-jump]');
+      if(seek){const player=seek.closest('.take').querySelector('video');if(player)player.currentTime=Number(seek.dataset.jump);return}
+      const b=e.target.closest('[data-act]');if(!b||working)return;
+      const {act,key}=b.dataset;
+      if(act==='moReset'){delete draft.beats;render();return}
+      if(act==='moList'){await refresh();return}
+      working=true;const start=serial;
+      try{
+        $('#msg').textContent='';
+        if(act==='moPreview'){
+          const preview=await send('motionPreview',{draft});
+          if(start!==serial||!root.isConnected)return;
+          token=preview.token;
+          const p=preview.plan;draft.beats=p.beats;timeline();
+          find('#motionPreview').innerHTML='<p><b>预览未执行 · '+p.seconds+' 秒 · '+esc(p.resolution)+' · '+p.submittedImages+' 张图</b></p>'+
+            p.warnings.map(x=>'<p class="warn">'+esc(x)+'</p>').join('')+
+            '<details><summary>查看实际动作指令</summary><p>'+text(p.prompt)+'</p></details>'+
+            (p.warnings.length?check('moAccept','已核对以上差异',false):'')+
+            btn('moGenerate','确认生成 1 段 · 可能消耗额度','','primary',lib.busy);
+          return;
+        }
+        if(act==='moGenerate'){
+          if(find('#moAccept')&&!find('#moAccept').checked)throw Error('请先勾选已核对以上差异');
+          if(!token||!confirm('只提交一次 '+draft.seconds+' 秒视频，发送所选图片与动作指令，可能消耗额度。确认生成？'))return;
+          const t=token;token='';b.disabled=true;
+          await send('motionGenerate',{token:t,confirm:true,accept:!!find('#moAccept')?.checked});
+        }else if(act==='moRefresh'){
+          await send('motionRefresh',{jobId:key,confirm:true});
+        }else if(act==='moSelect'){
+          if(!confirm('已逐段检查视频和动作，只标记选用，不覆盖原分镜和成片？'))return;
+          await send('motionSelect',{jobId:key,confirm:true,reviewed:true});
+        }
+        await refresh();
+        if(root.isConnected)find('#motionJobs')?.scrollIntoView({block:'nearest'});
+      }catch(e){if(root.isConnected)error(e)}
+      finally{working=false}
+    };
+    resetConfig();render();
   }
   async function directionPanel(){
     const node=$('#direction');
@@ -363,8 +510,9 @@
       if(dirty || ['plan','book'].includes(tab)) return;
     }
     $('nav').innerHTML=Object.entries(tabs).map(([k,v])=>btn('tab',v,k,k===tab?'active':'')).join('');
-    $('#body').innerHTML=({cast:casting,repair,qa,plan:editor,book,person:detail,shots,direction:()=>'<div id="direction"></div>'})[tab]();
+    $('#body').innerHTML=({cast:casting,repair,qa,plan:editor,book,person:detail,shots,direction:()=>'<div id="direction"></div>',motion:()=>'<div id="motion"></div>'})[tab]();
     if(tab==='direction')directionPanel().catch(error);
+    if(tab==='motion')motionPanel().catch(error);
     if($('#batch')) $('#batch').innerHTML=batch();
   }
   async function request(body) {
@@ -685,7 +833,7 @@
       if(e.target.id==='query'||e.target.id==='filter') {query=val('query');filter=val('filter');page=1;people();}
       else mark();
     });
-    chosenSuit=suit||'';chosenPose=pose||'';chosenEmotion=emotion||'';focus=who||'';tab=action==='direction'?'direction':action==='repairPage'?'repair':who?'person':'cast';
+    chosenSuit=suit||'';chosenPose=pose||'';chosenEmotion=emotion||'';focus=who||'';tab=action==='motion'?'motion':action==='direction'?'direction':action==='repairPage'?'repair':who?'person':'cast';
     box.addEventListener('change',e=>{if(['suit','pose','emotion'].includes(e.target.id)){chosenSuit=val('suit');chosenPose=val('pose');chosenEmotion=val('emotion');draw()}});
     dialog.showModal();call('open',{projectId,episode:episode||window.VicScope?.episode}).then(()=>{
       if(data?.projectId===projectId&&dialog.open&&['series','episode','angle','fill','trio'].includes(action))planFor(action,who,key,suit);

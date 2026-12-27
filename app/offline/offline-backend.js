@@ -2388,6 +2388,7 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
   const o = opts || {};
   // A reviewed single-shot request must never continue into video, cut or the batch loop.
   if(o.directed)return generateSingleDramaKeyframe(ctx,cfg,project,o.directed.plan.shotId,o.directed);
+  if(roleStudio.motionBusy(project))return {ok:false,error:'请先等待真实动态候选完成'};
   const save = () => {
     project.updatedAt = Date.now();
     syncDramaSections(project);
@@ -4237,6 +4238,24 @@ function createServer(options) {
       const rel = p.startsWith('/media/') ? p.slice('/media/'.length) : p.slice('/m/'.length);
       const file = path.join(mediaDir, path.basename(rel));
       if (fs.existsSync(file)) {
+        if (/^motion-[a-zA-Z0-9-]+\.mp4$/.test(path.basename(file))) {
+          const size=fs.statSync(file).size;
+          const range=req.headers.range;
+          const m=range&&/^bytes=(\d*)-(\d*)$/.exec(range);
+          const start=m?(m[1]?Number(m[1]):Math.max(0,size-Number(m[2]))):0;
+          const end=m&&m[1]&&m[2]?Math.min(Number(m[2]),size-1):size-1;
+          if(range&&(!m||start>end||start>=size)){
+            res.writeHead(416,{'Content-Range':'bytes */'+size});res.end();return;
+          }
+          res.writeHead(range?206:200,{'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Length':end-start+1,
+            'Cache-Control':'no-cache',...(range?{'Content-Range':'bytes '+start+'-'+end+'/'+size}:{})});
+          if(req.method==='HEAD')res.end();
+          else {
+            const stream=fs.createReadStream(file,{start,end});
+            stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);
+          }
+          return;
+        }
         const data = fs.readFileSync(file);
         res.writeHead(200, { 'Content-Type': mimeFromExt(file), 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
         res.end(data);
@@ -4839,8 +4858,9 @@ function createServer(options) {
         const projectId = sess ? sess.projectId || null : null;
         const project = projectId && db.data.dramas ? db.data.dramas[projectId] : null;
         const roleBusy = roleStudio.summary(project)?.busy;
-        const generating = !!(project?.generating || roleBusy);
-        const generatingStep = roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
+        const inMotion = roleStudio.motionBusy(project,scope.ep);
+        const generating = !!(project?.generating || roleBusy || inMotion);
+        const generatingStep = inMotion ? 'video' : roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
         const assetSummary = computeDramaAssetSummary(sess, project && project.episodeCount>1 ? {
           ...project,assets:Object.fromEntries(Object.entries(project.assets||{}).map(([k,v])=>[k,Array.isArray(v)&&k!=='character'?v.filter(a=>Number(a.episode||1)===scope.ep):v])),
           shots:project.shots?.filter(x=>Number(x.episode||1)===scope.ep),
@@ -4945,8 +4965,9 @@ function createServer(options) {
         const pid = (body && body.projectId) || (sess && sess.projectId) || null;
         const project = pid && db.data.dramas ? db.data.dramas[pid] : null;
         const roleBusy = roleStudio.summary(project)?.busy;
-        const generating = !!(project?.generating || roleBusy);
-        const generatingStep = roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
+        const inMotion = roleStudio.motionBusy(project,scope.ep);
+        const generating = !!(project?.generating || roleBusy || inMotion);
+        const generatingStep = inMotion ? 'video' : roleBusy ? 'characters' : generating && project.generatingStep ? String(project.generatingStep) : '';
         const assetSummary = computeDramaAssetSummary(sess, project && project.episodeCount>1 ? {
           ...project,assets:Object.fromEntries(Object.entries(project.assets||{}).map(([k,v])=>[k,Array.isArray(v)&&k!=='character'?v.filter(a=>Number(a.episode||1)===scope.ep):v])),
           shots:project.shots?.filter(x=>Number(x.episode||1)===scope.ep),
