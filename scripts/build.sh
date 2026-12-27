@@ -49,6 +49,8 @@ xcrun swiftc -O -target "$CPU-apple-macos13.0" "$ROOT/scripts/art_probe.swift" -
 codesign --force --sign - "$APP/Contents/Helpers/VicVicArtProbe"
 xcrun swiftc -O -target "$CPU-apple-macos13.0" "$ROOT/scripts/motion_probe.swift" -o "$APP/Contents/Helpers/VicVicMotionProbe"
 codesign --force --sign - "$APP/Contents/Helpers/VicVicMotionProbe"
+xcrun swiftc -O -target "$CPU-apple-macos13.0" "$ROOT/scripts/dialogue_probe.swift" -o "$APP/Contents/Helpers/VicVicDialogueProbe"
+codesign --force --sign - "$APP/Contents/Helpers/VicVicDialogueProbe"
 codesign --force --deep --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"
 codesign --verify --verbose=1 "$APP" 2>&1 | tail -1

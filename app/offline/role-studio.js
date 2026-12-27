@@ -5,7 +5,7 @@ const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
 const Art=require('./art-direction'),QA=require('./art-review');
-const BUILD='motion-12.0-232357';
+const BUILD='dialogue-13.0-021159';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -683,6 +683,7 @@ function create(api) {
       initialize(copy,null);
       const state=view(ctx,copy,cfg);
       state.summary=summary(p);state.plan=null;state.uninitialized=!p.studio;
+      state.voices=(p.speechStudio?.takes||[]).filter(v=>v.kind==='voice').map(v=>({slug:v.actor,label:v.voice,version:v.version,url:ctx.baseUrl+new URL(v.url).pathname}));
       state.characters=state.characters.map(({name,slug,identity,aliases,outfits,merged,profile,suits,preferred,combos})=>({name,slug,identity,aliases,outfits,merged,profile,suits,preferred,combos}));
       for(const r of state.casting.rows)delete r.edges;
       state.shots=state.shots.map(({title,...shot})=>shot);
@@ -870,6 +871,7 @@ function create(api) {
   }
   function published(ctx,p){
     const records=new Map(active(p).map(c=>[c.slug,c]));
+    const voices=new Map((p.speechStudio?.takes||[]).filter(t=>t.kind==='voice').map(t=>[t.actor,ctx.baseUrl+new URL(t.url).pathname]));
     const result=[],seen=new Set();
     for(const t of Object.values(p.studio.slots)){
       const c=records.get(t.slug);
@@ -881,7 +883,7 @@ function create(api) {
         seen.add(digest);
         const url=ctx.baseUrl+new URL(v.url).pathname;
         result.push({id:v.id,section:'character',title:c.name,groupKey:c.slug,url,thumbUrl:url,status:'ready',
-          meta:{name:c.name,characterId:c.slug,version:v.id,selected:v.id===t.selected,anchorId:v.anchorId,outfitId:v.outfitId,framing:v.framing,look:t.look}});
+          meta:{name:c.name,characterId:c.slug,voiceUrl:voices.get(c.slug),version:v.id,selected:v.id===t.selected,anchorId:v.anchorId,outfitId:v.outfitId,framing:v.framing,look:t.look}});
       }
     }
     return result;

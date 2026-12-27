@@ -248,6 +248,7 @@ function extFromMime(mime) {
     'video/mp4': 'mp4',
     'video/webm': 'webm',
     'video/quicktime': 'mov',
+    'audio/wav': 'wav',
     'video/x-matroska': 'mkv',
   };
   return map[m] || 'bin';
@@ -266,6 +267,7 @@ function mimeFromExt(file) {
     mp4: 'video/mp4',
     webm: 'video/webm',
     mov: 'video/quicktime',
+    wav: 'audio/wav',
     mkv: 'video/x-matroska',
   };
   return map[ext] || 'application/octet-stream';

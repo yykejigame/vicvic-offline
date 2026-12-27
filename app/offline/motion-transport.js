@@ -29,21 +29,50 @@ function capability(profile){
     (!p.supportedDurations?.length||p.supportedDurations.map(Number).includes(n)));
   const resolutions=['480P','720P','1080P'].filter(n=>!p.supportedResolutions?.length||p.supportedResolutions.map(s=>String(s).toUpperCase()).includes(n));
   if(!durations.length||!resolutions.length)reason='无适用时长或分辨率';
-  return {ok:!reason,reason,pairs,model:supported.test(model)?model:'',durations,resolutions};
+  const sound=(known||p.supportsDialogue===true)&&p.supportsDialogue!==false;
+  const voices=!!(sound&&p.dialogueAudioRefs&&Object.keys(p.dialogueAudioRefs).length);
+  return {ok:!reason,reason,pairs,sound,voices,model:supported.test(model)?model:'',durations,resolutions};
+}
+// Only pre-authorised, time-limited assets on the configured profile. Never expose the
+// signed link to the UI or silently publish private dry takes to an upload service.
+function speechMedia(profile,score){
+  if(!score)return [];
+  const cap=capability(profile);
+  check(cap.sound&&['native','reference'].includes(score.mode),'模型未确认支持同步对白');
+  if(score.mode==='native')return [];
+  check(cap.voices,'尚未配置受信任的临时音频地址。可选本机干声预演，或原生有声（不锁定音色）');
+  const used=new Set(),media=[];let total=0;
+  for(const l of score.lines){
+    if(used.has(l.slug))continue;
+    used.add(l.slug);
+    const entry=Object.hasOwn(profile.dialogueAudioRefs,l.hash)?profile.dialogueAudioRefs[l.hash]:null;
+    check(entry&&Number(entry.expiresAt)>Date.now()+60000,'角色干声的临时地址缺失或即将过期');
+    let url;try{url=new URL(entry.url)}catch{throw Error('音频参考链接无效')}
+    check(url.protocol==='https:'&&!url.username&&!url.password&&/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)&&
+      !/\.(?:internal|local|localhost)$/i.test(url.hostname),'只支持受信任的临时 HTTPS 音频链接');
+    check(l.end-l.start>=1000,'参考音色的首条干声需至少一秒');
+    total+=l.end-l.start;
+    media.push({type:'reference_audio',url:url.href});
+  }
+  check(media.length>0&&media.length<=5&&total<=15000,'请控制音频参考总长度在 15 秒以内');
+  return media;
 }
 function build(profile,plan,refs){
   const cap=capability(profile);
   check(cap.ok,cap.reason);
   check(refs.length===(plan.mode==='pair'?2:1)&&(!plan.mode||['first','pair'].includes(plan.mode)),'首尾帧数量错误');
+  const voiced=!!plan.speech,usesAudio=plan.speech?.mode==='reference';
+  check(!usesAudio||plan.mode==='first','首尾帧与参考音频不可混传');
   check(cap.pairs||refs.length===1,'仅支持首帧，请重新预览');
   check(cap.resolutions.includes(plan.resolution)&&cap.durations.includes(plan.seconds),'时长或分辨率已变化');
   const media=refs.map(({buffer,mime},i)=>{
     check(/^image\/(?:jpeg|png|webp)$/.test(mime)&&Buffer.isBuffer(buffer)&&buffer.length>0&&buffer.length<=20*1024*1024,'本机参考图不可用');
     check(sha(buffer)===plan.refs[i].hash,'参考图已变化');
-    return {type:i?'last_frame':'first_frame',url:'data:'+mime+';base64,'+buffer.toString('base64')};
+    return {type:usesAudio?'reference_image':i?'last_frame':'first_frame',url:'data:'+mime+';base64,'+buffer.toString('base64')};
   });
+  media.push(...speechMedia(profile,plan.speech));
   return {model:cap.model,input:{prompt:plan.prompt,media},parameters:{resolution:plan.resolution,ratio:'adaptive',
-    duration:plan.seconds,prompt_extend:false,audio:false,watermark:profile.submitBody?.parameters?.watermark??false}};
+    duration:plan.seconds,prompt_extend:false,audio:voiced,watermark:profile.submitBody?.parameters?.watermark??false}};
 }
 function headers(profile){
   const h=new Headers(profile.headers||{});
@@ -112,4 +141,4 @@ async function run({profile,plan,refs,existing,onReceipt,onStage,isPublic}){
   onStage('downloading');
   return download(profile,state.remote,isPublic);
 }
-module.exports={capability,build,run};
+module.exports={capability,build,run,speechMedia};

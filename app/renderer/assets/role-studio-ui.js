@@ -39,6 +39,7 @@
     mv.onclick=()=>open(state?.projectId,state?.episode,null,'motion');dir.after(mv);
   }
   const styles=[
+    '.speechBody{background:var(--soft)}.speechBody audio{width:100%;max-width:360px;height:34px;margin:4px 0}.speechBody .row{gap:6px}.speechBody summary{margin:6px 0}.speechBody .lineBox{background:var(--bg)}.lineBox{border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;overflow-wrap:anywhere}.sayCue{border-top:1px solid var(--line);padding:7px 0}.sayCue p{margin:2px 0}.lineBox .row strong{margin-right:auto}.speechBody h3{color:var(--accent)}.speechBody textarea{resize:vertical}',
     '#motion{overflow-wrap:anywhere}#motion select,#motion input,#motion textarea{max-width:100%;min-width:0}#motion .grid,.moPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#motion .moImage{display:flex;align-items:center;gap:10px;background:var(--soft);padding:10px;border-radius:10px}#motion .moImage img{width:67px;height:104px;object-fit:contain}.moBeat{display:grid;grid-template-columns:50px 68px minmax(0,1fr);align-items:center;gap:9px}.moBeat textarea{resize:vertical}#motion video{display:block;width:100%;max-height:390px;object-fit:contain;background:#17151b;border-radius:8px}.take{display:block;height:auto}.take .moPair{margin:10px 0}.movement{display:flex;flex-wrap:wrap;align-items:end;gap:3px;margin:8px 0}.movement button{font-size:11px;min-width:28px;padding:3px}.movement i{display:block;width:14px;margin:0 auto 4px;border-radius:3px}.motionQA{margin-bottom:10px}.motionQA details{margin:8px 0}#motion h3{margin-top:10px}@media(max-width:760px){main:has(#motion){grid-template-columns:minmax(0,1fr)}main:has(#motion) aside{display:none}#motion .grid,#motion .moPair{grid-template-columns:minmax(0,1fr)}.moBeat{grid-template-columns:auto 85px;gap:2px}.moBeat textarea{grid-column:1/-1}}',
     '.art{background:var(--soft)}.art .row{gap:6px}.art #artMode{margin-left:auto;color:var(--accent);font-size:12px}.artPresets,.artTools{margin:10px 0}.artPresets button{flex:1 1 100px}.artPresets button.active{background:var(--accent);color:white}.art details,.art small,.art label:has(input[type=checkbox]){margin:6px 0}.art details summary{font-weight:600;padding:4px 0}.artCandidate{display:grid;grid-template-columns:minmax(105px,30%) minmax(0,1fr);gap:12px}.artCandidate img{width:100%;height:auto;max-height:360px;object-fit:contain}.artQA{padding:8px 0}.artQA small{margin:5px 0}#direction{overflow-wrap:anywhere}#direction .grid{grid-template-columns:repeat(2,minmax(0,1fr))}#direction input,#direction select{min-width:0}#direction button{white-space:normal;max-width:100%}@media(max-width:760px){main:has(#direction){grid-template-columns:minmax(0,1fr)}main:has(#direction) aside{display:none}#direction .grid,.artCandidate{grid-template-columns:minmax(0,1fr)}.artPresets button{flex:1 1 40%}}',
     ':host{color-scheme:light dark}*{box-sizing:border-box}dialog{--fg:#252230;--sub:#686074;--line:#e8e4ed;--bg:#fff;--soft:#f8f6fc;--accent:#7136d5;background:var(--bg);color:var(--fg);border:1px solid var(--line);width:min(1110px,96vw);height:min(830px,94vh);max-width:none;max-height:none;border-radius:18px;padding:0;box-shadow:0 16px 70px #27154336;font:13px/1.55 -apple-system,system-ui,sans-serif}',
@@ -183,6 +184,161 @@
       if(!dur.includes(draft.seconds))draft.seconds=dur[0];
       if(!res.includes(draft.resolution))draft.resolution=res[0];
     }
+    let bank=await send('motionSpeech').catch(()=>({takes:[],voices:[],local:false,rev:0}));
+    if(!root.isConnected)return;
+    const cast=()=>rows.find(x=>x.id===draft.first)?.cast||[];
+    const modes={silent:'无声动作 · 不生成对白',native:'原生有声 · 模型按台词表演',reference:'参考音色 · 需授权链接',local:'本机干声 · 微调现有视频嘴部'};
+    const audioState=()=>draft.speech||{mode:'silent',lines:[],layers:[]};
+    const binding=(key,items,v)=>'<select data-say="'+key+'">'+items.map(([id,label])=>option(id,label,id===v)).join('')+'</select>';
+    const short=(key,v,attrs='')=>'<input data-say="'+key+'" value="'+esc(v??'')+'" '+attrs+'>';
+    const lineById=id=>bank.takes.find(t=>t.id===id);
+    const player=v=>v?.url?.startsWith(base()+'/media/')?'<audio controls preload="none" src="'+esc(v.url)+'"></audio>':'';
+    function sourceClips(){
+      return lib.jobs.filter(j=>j.state==='ready'&&j.plan.speech?.mode!=='local'&&!j.stale);
+    }
+    function rowFor(actor,startMs){
+      const previous=[...bank.takes].reverse().find(x=>x.actor===actor.slug);
+      return {actor:actor.slug,startMs,text:'',emotion:'自然',take:'',voice:previous?.voice||actor.name+' · 原声',rate:210,system:previous?.system||bank.voices[0]};
+    }
+    function lineEditor(l,i){
+      const k='lines.'+i+'.',takes=bank.takes.filter(x=>x.actor===l.actor&&x.kind==='voice').reverse(),v=lineById(l.take);
+      return '<div class="lineBox"><div class="row"><strong>第 '+(i+1)+' 句</strong>'+
+        btn('sayRemove','移除',i)+'</div><div class="grid">'+
+        '<label>说话人'+binding(k+'actor',cast().map(c=>[c.slug,c.side+' · '+c.name]),l.actor)+'</label>'+
+        '<label>开始（毫秒）'+short(k+'startMs',l.startMs,'type="number" min="0" step="10"')+'</label></div>'+
+        '<label>台词<textarea maxlength="100" rows="2" data-say="'+k+'text">'+esc(l.text)+'</textarea></label>'+
+        '<div class="grid"><label>表演情绪'+short(k+'emotion',l.emotion,'maxlength="25"')+'</label>'+
+        '<label>音色名称'+short(k+'voice',l.voice,'maxlength="56"')+'</label></div>'+
+        '<label>选择录音版本'+binding(k+'take',[['','未绑定 · 仅原生有声可用'],...takes.map(t=>[t.id,t.voice+' v'+t.version+' · '+t.duration+' ms · '+t.text])],l.take)+'</label>'+
+        (v?'<div class="row">'+player(v)+'<small>实测 '+v.duration+' ms · 有声段 '+v.on+'–'+v.off+' ms</small></div>':'<small>未录音时，根据字数估算时长。</small>')+
+        '<div class="row">'+btn('sayFile','导入该句干声',i)+'</div>'+
+        (bank.voices.length?'<details><summary>本机系统试音</summary><div class="grid"><label>系统音色'+binding(k+'system',bank.voices.map(v=>[v,v]),l.system)+'</label><label>每分钟字数'+short(k+'rate',l.rate,'type="number" min="110" max="300"')+'</label></div>'+btn('sayRead','合成本句并保存版本',i)+'</details>':'')+'</div>';
+    }
+    function speechControls(){
+      const d=audioState(),clips=sourceClips(),local=d.mode==='local';
+      const head='<div class="card speechBody"><h3>对白导演</h3>'+binding('mode',Object.entries(modes),d.mode)+
+        (d.mode==='reference'&&!cap().voices?'<p class="warn">当前模型没有已绑定的限时音频地址，参考模式不提交。</p>':'');
+      if(d.mode==='silent')return head+'<small>当前保留无声模式。要让角色开口，请先选择有声方式。</small></div>';
+      const previous=lib.jobs.find(j=>j.plan.speech?.lines?.length&&j.plan.refs[0].id===draft.first);
+      const tip=local?'使用本机干声振幅和嘴部关键点做轻量形变，不上云。只用于固定站位预演，不是音素级重建；替换原声，不覆盖原视频。':
+        d.mode==='reference'?'单图和每位角色第一段已授权的参考音频。需要在视频配置里绑定限时 HTTPS 地址，本应用不公开上传音频。':
+        '模型按台词原生生成声音。选定的本机干声只用于计算时长，不上传，不保证复刻音色。';
+      const layerKinds={room:'环境',effect:'拟音',music:'配乐'};
+      const localOptions=local?'<label>原视频'+binding('sourceJob',clips.map(j=>[j.id,'镜 '+j.plan.refs.map(r=>r.number).join('→')+' · '+new Date(j.created).toLocaleString()]),draft.sourceJob)+'</label>'+
+          (!bank.local?'<p class="warn">需要本机检测组件和 FFmpeg。</p>':''):'';
+      return head+'<p>'+tip+'</p>'+localOptions+
+        (!cast().length?'<p class="warn">请先选定已绑定角色的导演候选。</p>':'')+
+        '<div class="row">'+(previous?btn('sayReuse','载入上次台词'):'')+btn('sayAdd','添加台词','','active',!cast().length||d.lines.length>=12)+'</div>'+
+        '<label><input type="checkbox" data-say="auto" '+(d.auto?'checked':'')+'> 按实测时长顺排，句间留 140 毫秒</label>'+
+        '<div id="sayLines">'+d.lines.map(lineEditor).join('')+'</div>'+
+        (local?'<h3>独立分轨</h3><div class="row">'+Object.entries(layerKinds).map(([k,v])=>btn('sayLayer','导入'+v,k)).join('')+'</div>'+
+        (bank.takes.some(t=>t.kind!=='voice')?'<div class="row"><select id="layerList">'+bank.takes.filter(t=>t.kind!=='voice').map(t=>option(t.id,layerKinds[t.kind]+' · '+t.voice)).join('')+'</select>'+btn('sayUse','加入分轨')+'</div>':'')+
+        d.layers.map((x,i)=>'<div class="lineBox">'+esc(lineById(x.id)?.voice||'')+player(lineById(x.id))+
+          '<div class="grid"><label>开始 ms'+short('layers.'+i+'.startMs',x.startMs,'type="number"')+'</label><label>增益 dB'+short('layers.'+i+'.db',x.db,'type="number" min="-60" max="18"')+'</label></div>'+btn('sayDrop','移除音轨',i)+'</div>').join(''):'')+
+        '<div class="row">'+btn('sayListen','试听干声')+(local?btn('sayMix','听混音'):'')+'</div><div id="audition"></div></div>';
+    }
+    function subtitleFile(s){
+      const tc=n=>new Date(n).toISOString().slice(11,23).replace('.',',');
+      const data=s.lines.map((x,k)=>(k+1)+'\n'+tc(x.on)+' --> '+tc(x.off)+'\n'+x.text.replace(/[<>]/g,'')+'\n').join('\n');
+      const link=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type:'text/plain;charset=utf-8'}));
+      link.href=url;link.download='dialogue-timing.srt';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+    }
+    function scoreInfo(s){
+      if(!s)return '';
+      return '<div class="lineBox"><b>'+esc(modes[s.mode])+'</b>'+s.lines.map(l=>'<div class="sayCue"><b>'+esc(l.name)+'</b><small>'+l.on+'–'+l.off+' ms · '+esc(l.emotion)+(l.take?' · 干声 v'+l.version:' · 估时')+'</small><p>'+esc(l.text)+'</p></div>').join('')+'</div>';
+    }
+    function lipReview(j){
+      const r=j.lip;if(!r)return '';
+      return '<div class="lineBox"><b>口型复核 · '+(r.hasAudio===true?'检测到音轨':r.hasAudio===false?'无音轨':'待检查')+'</b>'+
+       (j.drive?'<small>本机预演 · 追踪 '+j.drive.tracked+'/'+j.drive.count+' 帧 · 驱动 '+j.drive.moved+' 帧</small>':'')+
+       r.flags.map(x=>'<p class="warn">'+esc(x)+'</p>').join('')+r.lines.map((x,i)=>'<p><button type="button" data-jump="'+Math.max(0,x.start/1000-.12)+'">'+esc(x.speaker)+' · '+x.start/1000+'s</button> '+
+        esc(j.plan.speech.lines[i].text)+'<small>嘴部可见 '+Math.round(x.coverage*100)+'% · '+(x.offset==null?'时差待目检':'估计 '+x.offset+' ms')+'</small><span class="warn">'+esc(x.risks.join('；')||'仍需人工看口型')+'</span></p>').join('')+
+        '<small>按站位与唇部开合估计，音色频谱变化仅提示复核。字音、低头、换位和遮挡请目检。</small>'+btn('moSrt','导出计划字幕',j.id)+'</div>';
+    }
+    async function readAudio(){
+      const el=document.createElement('input');el.type='file';el.accept='audio/wav,audio/mpeg,audio/mp4,audio/aac';
+      const file=await new Promise(resolve=>{el.onchange=()=>resolve(el.files?.[0]);el.oncancel=()=>resolve(null);el.click()});
+      if(!file)return;
+      if(file.size>18000000)throw Error('音频文件需小于 18 MB');
+      const audio=await new OfflineAudioContext(1,1,24000).decodeAudioData(await file.arrayBuffer());
+      if(audio.duration>30)throw Error('单条音轨不超过 30 秒');
+      const buf=new ArrayBuffer(44+audio.length*2),dv=new DataView(buf);
+      const str=(p,t)=>Array.from(t).forEach((c,i)=>dv.setUint8(p+i,c.charCodeAt(0)));
+      const u16=(p,n)=>dv.setUint16(p,n,true),u32=(p,n)=>dv.setUint32(p,n,true);
+      str(0,'RIFF');u32(4,buf.byteLength-8);str(8,'WAVEfmt ');u32(16,16);u16(20,1);u16(22,1);
+      u32(24,24000);u32(28,48000);u16(32,2);u16(34,16);str(36,'data');u32(40,buf.byteLength-44);
+      const channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));
+      for(let i=0;i<audio.length;i++)dv.setInt16(44+2*i,Math.max(-32768,Math.min(32767,Math.round(32767*channels.reduce((n,a)=>n+a[i],0)/channels.length))),true);
+      const encoded=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(new Blob([buf]))});
+      return encoded;
+    }
+    function bindSource(){
+      const j=sourceClips().find(j=>j.id===draft.sourceJob);
+      if(!j)return;
+      draft.first=j.plan.refs[0].id;draft.last=j.plan.refs[1]?.id||'';draft.seconds=j.plan.seconds;
+      draft.mode=j.plan.mode;draft.beats=structuredClone(j.plan.beats);
+    }
+    function speakInput(el){
+      const key=el.dataset.say;reset();
+      const d=audioState();
+      if(key==='mode'){
+        draft.speech={...d,mode:el.value};
+        if(el.value==='silent')delete draft.speech;
+        else{
+          if(el.value==='local'){draft.sourceJob=sourceClips()[0]?.id||'';bindSource()}
+          else {draft.speech.layers=[];if(el.value==='reference')draft.mode='first'}
+          if(!d.lines.length&&cast()[0])d.lines.push(rowFor(cast()[0],300));
+        }
+        render();return;
+      }
+      if(key==='sourceJob'){draft.sourceJob=el.value;bindSource();d.lines=[];render();return}
+      if(key==='auto'){d.auto=el.checked;render();return}
+      const [group,idx,k]=key.split('.'),o=d[group][+idx];
+      o[k]=['startMs','rate','db'].includes(k)?Number(el.value):el.value;
+      if(k==='actor'){d.lines[idx]=rowFor(cast().find(a=>a.slug===el.value),o.startMs);render()}
+      if(k==='take'){
+        const v=lineById(o.take);
+        if(v)Object.assign(o,{text:v.text,emotion:v.emotion,voice:v.voice});
+        render();
+      }
+      if(k==='system'){o.voice=el.value;o.take='';render()}
+      if(['text','voice','rate'].includes(k)&&o.take){
+        o.take='';const box=el.closest('.lineBox');
+        box.querySelector('audio')?.remove();box.querySelector('select[data-say$=".take"]').value='';
+      }
+      const audio=find('#audition');if(audio)audio.textContent='';
+    }
+    async function speechClick(act,key){
+      const d=draft.speech,i=+key,l=d.lines[i],stamp=serial;
+      if(act==='sayAdd'){
+        const prev=d.lines.at(-1);
+        const t=prev?prev.startMs+(lineById(prev.take)?.duration||1600)+160:300;
+        d.lines.push(rowFor(cast()[d.lines.length%cast().length],t));
+      }else if(act==='sayReuse'){
+        const prev=lib.jobs.find(j=>j.plan.speech?.lines?.length&&j.plan.refs[0].id===draft.first);
+        d.lines=prev.plan.speech.lines.map(x=>({...rowFor(cast().find(a=>a.slug===x.slug),x.start),text:x.text,voice:x.voice,take:x.take,emotion:x.emotion}));
+      }else if(act==='sayRemove')d.lines.splice(i,1);
+      else if(act==='sayDrop')d.layers.splice(i,1);
+      else if(act==='sayUse')d.layers.push({id:find('#layerList').value,startMs:0,db:-8});
+      else if(['sayListen','sayMix'].includes(act)){
+        const result=await send('motionListen',{first:draft.first,draft:{...draft,solo:act==='sayListen'}});
+        if(stamp===serial&&root.isConnected)find('#audition').innerHTML='<audio controls autoplay src="'+esc(result.wav)+'"></audio>'+scoreInfo({mode:d.mode,lines:result.lines});
+        return;
+      }else{
+        const voice=act!=='sayLayer';
+        if(voice&&(!l.text.trim()||!l.voice.trim()))throw Error('先填写台词和音色名称');
+        const audio=act==='sayRead'?undefined:await readAudio();
+        if(!audio&&act!=='sayRead')return;
+        if(stamp!==serial||!root.isConnected)return;
+        const result=await send('motionTake',{actor:voice?l.actor:'',first:draft.first,rev:bank.rev,confirm:true,
+          kind:voice?'voice':key,text:voice?l.text:'',emotion:voice?l.emotion:'',name:voice?l.voice:({room:'环境',effect:'拟音',music:'配乐'})[key]+' '+(bank.rev+1),
+          audio,system:act==='sayRead'?l.system:undefined,rate:act==='sayRead'?l.rate:undefined});
+        bank=result;
+        if(stamp!==serial||!root.isConnected)return;
+        if(voice)l.take=result.take;else d.layers.push({id:result.take,startMs:0,db:-8});
+      }
+      render();
+    }
     let token='',serial=0,working=false,timer;
     const reset=()=>{serial++;token='';const n=find('#motionPreview');if(n)n.textContent='参数已修改，请重新预览。'};
     function quality(q){
@@ -204,7 +360,7 @@
           '<small>'+esc(new Date(j.created).toLocaleString())+' · '+esc(j.note||'')+'</small>'+
           (j.canResume?btn('moRefresh','只查询原任务 · 不重发',j.id):'')+
           (j.state==='ready'&&j.url?.startsWith(base()+'/media/')?'<div class="moPair"><video controls preload="metadata" playsinline src="'+esc(j.url)+'"></video><div>'+
-            quality(j.quality)+(j.selected?'<b>已标记选用</b>':j.stale?'<b>历史候选</b>':btn('moSelect','标记选用 · 不覆盖成片',j.id))+'</div></div>':'')+
+            lipReview(j)+quality(j.quality)+(j.selected?'<b>已标记选用</b>':j.stale?'<b>历史候选</b>':btn('moSelect','标记选用 · 不覆盖成片',j.id))+'</div></div>':'')+
           '<details><summary>动作时间线</summary>'+p.beats.map(x=>'<p>'+x.start+'–'+x.end+'s　'+esc(x.action)+'</p>').join('')+'</details></article>';
       }).join('')||'<small>暂无视频候选</small>';
       clearTimeout(timer);
@@ -233,7 +389,7 @@
         select('mode','帧控制',[['first','首帧驱动'],...m.pairs&&draft.last?[['pair','锁定首尾帧']]:[]],draft.mode)+'</div>'+
         (m.ok?'':'<p class="warn">'+esc(m.reason||'请检查模型配置')+'</p>')+
         '<div class="grid">'+select('first','起始镜头',rows.map(x=>[x.id,sourceLabel(x)]),draft.first)+select('last','结束镜头',[['','不指定'],...later().map(x=>[x.id,sourceLabel(x)])],draft.last)+'</div>'+
-        showFrames()+'<p>将向所选服务发送 '+(draft.mode==='pair'?'首尾两张图片':'第一张图片')+'。特写动作写入时间线，不混传第三张图。</p>'+
+        showFrames()+speechControls()+(draft.speech?.mode==='local'?'<small>仅使用所选原视频及本机干声，不改变原镜头调度。</small>':'<p>将向所选服务发送 '+(draft.mode==='pair'?'首尾两张图片':'第一张图片')+'。特写动作写入时间线，不混传第三张图。</p>')+
         '<div class="grid">'+select('seconds','时长',(m.durations||[]).map(x=>[x,x+' 秒']),draft.seconds)+
         select('resolution','分辨率（自适应画幅）',(m.resolutions||[]).map(x=>[x,x]),draft.resolution)+
         select('camera','摄影机',[['follow','跟随动作'],['observe','固定机位'],['track','同侧横移']],draft.camera)+
@@ -243,6 +399,10 @@
         '<p>本集没有可用的正式关键帧或已核对的分镜候选。请先在导演调度生成候选。</p>')+
         '<div class="row"><h3>动态候选</h3>'+btn('moList','刷新状态')+'</div><div id="motionJobs"></div>';
       displayJobs();timeline();
+      if(draft.speech?.mode==='local'){
+        for(const n of root.querySelectorAll('[data-m],[data-end],[data-beat],[data-act="moReset"]'))n.disabled=true;
+        const prev=find('[data-act="moPreview"]');if(prev)prev.disabled=!bank.local||!draft.sourceJob;
+      }
     }
     function timeline(){
       const n=find('#moBeats');if(!n)return;
@@ -250,6 +410,7 @@
     }
     root.oninput=e=>{
       e.stopPropagation();
+      if(e.target.dataset.say!==undefined)return speakInput(e.target);
       const {m,end,beat}=e.target.dataset;
       if(m){
         draft[m]=m==='seconds'?+e.target.value:e.target.value;
@@ -269,33 +430,38 @@
       if(seek){const player=seek.closest('.take').querySelector('video');if(player)player.currentTime=Number(seek.dataset.jump);return}
       const b=e.target.closest('[data-act]');if(!b||working)return;
       const {act,key}=b.dataset;
+      if(act==='moSrt')return subtitleFile(lib.jobs.find(j=>j.id===key).plan.speech);
       if(act==='moReset'){delete draft.beats;render();return}
       if(act==='moList'){await refresh();return}
       working=true;const start=serial;
       try{
         $('#msg').textContent='';
+        if(act.startsWith('say')){await speechClick(act,key);return}
         if(act==='moPreview'){
           const preview=await send('motionPreview',{draft});
           if(start!==serial||!root.isConnected)return;
           token=preview.token;
-          const p=preview.plan;draft.beats=p.beats;timeline();
-          find('#motionPreview').innerHTML='<p><b>预览未执行 · '+p.seconds+' 秒 · '+esc(p.resolution)+' · '+p.submittedImages+' 张图</b></p>'+
+          const p=preview.plan;draft.beats=p.beats;
+          if(p.speech?.mode!=='local')timeline();
+          find('#motionPreview').innerHTML=scoreInfo(p.speech)+'<p><b>预览未执行 · '+p.seconds+' 秒 · '+esc(p.resolution)+' · '+p.submittedImages+' 张图</b></p>'+
             p.warnings.map(x=>'<p class="warn">'+esc(x)+'</p>').join('')+
             '<details><summary>查看实际动作指令</summary><p>'+text(p.prompt)+'</p></details>'+
             (p.warnings.length?check('moAccept','已核对以上差异',false):'')+
-            btn('moGenerate','确认生成 1 段 · 可能消耗额度','','primary',lib.busy);
+            btn('moGenerate',p.speech?.mode==='local'?'仅本机驱动 · 新建预演':'确认生成 1 段 · 可能消耗额度','','primary',lib.busy);
           return;
         }
         if(act==='moGenerate'){
           if(find('#moAccept')&&!find('#moAccept').checked)throw Error('请先勾选已核对以上差异');
-          if(!token||!confirm('只提交一次 '+draft.seconds+' 秒视频，发送所选图片与动作指令，可能消耗额度。确认生成？'))return;
+          const notice=draft.speech?.mode==='local'?'使用本机干声驱动嘴部，替换原声，另存候选，不调用服务。':
+            '仅提交 1 次 '+draft.seconds+' 秒视频，发送所选图片、动作与'+(draft.speech?.mode==='reference'?'台词及受限音频链接':draft.speech?'台词（不含干声文件）':'无声指令')+'，可能消耗额度。';
+          if(!token||!confirm(notice+'确认生成？'))return;
           const t=token;token='';b.disabled=true;
-          await send('motionGenerate',{token:t,confirm:true,accept:!!find('#moAccept')?.checked});
+          await send('motionGenerate',{token:t,confirm:true,confirmAudio:!!draft.speech,accept:!!find('#moAccept')?.checked});
         }else if(act==='moRefresh'){
           await send('motionRefresh',{jobId:key,confirm:true});
         }else if(act==='moSelect'){
-          if(!confirm('已逐段检查视频和动作，只标记选用，不覆盖原分镜和成片？'))return;
-          await send('motionSelect',{jobId:key,confirm:true,reviewed:true});
+          if(!confirm('已核对口型、声音、人物与动作，只标记选用，不覆盖原图或影片？'))return;
+          await send('motionSelect',{jobId:key,confirm:true,reviewed:true,speechReviewed:true});
         }
         await refresh();
         if(root.isConnected)find('#motionJobs')?.scrollIntoView({block:'nearest'});
@@ -666,6 +832,8 @@
     const shots=d.shots||[];
     return '<h3>角色设定卡　'+esc(c.name)+' · '+b.views.size+'/'+d.directions.length+'　'+esc(b.r.selected?'本集出演':b.r.formal?'正式档案':'待核对')+'</h3>'+
       '<div class="row">'+(v?.url&&!v.stale?image(v.url):'')+'<div><b>'+esc(c.identity||'身份待录')+'</b><small>基础照 · 方向未知　'+esc(v?.url&&!v.stale?'v'+v.number+' / '+v.id.slice(0,8):'未建立')+'　'+esc(b.r.why)+'</small></div>'+btn('versions','身份与版本',id)+'</div>'+
+      (d.voices||[]).filter(x=>x.slug===c.slug&&x.url.startsWith(base()+'/media/')).slice(-3).reverse().map(x=>
+        '<div class="row"><span>音色试听 · '+esc(x.label)+' v'+x.version+'</span><audio controls preload="none" style="max-width:100%;height:32px" src="'+esc(x.url)+'"></audio></div>').join('')+
       '<div class="traits">'+summary(identityFields,c.profile)+'</div>'+
       '<div class="selectors">'+pick('suit','服装',b.outfits,b.outfit)+pick('pose','动作',[...d.poses,...combos.map(x=>x.pose)],b.pose)+pick('emotion','表情',[...d.expressions,...combos.map(x=>x.expression)],b.emotion)+'</div>'+
       (main?'<div class="row">'+combos.map((x,i)=>btn('combo',x.outfit+' / '+x.expression+' / '+x.pose,i)).join('')+'</div>':'')+

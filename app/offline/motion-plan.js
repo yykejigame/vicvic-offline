@@ -65,7 +65,7 @@ function beats(input,seconds){
   });
   check(last===seconds,'最后一个动作必须到达片尾');return rows;
 }
-function compose(start,end,d,cap) {
+function compose(start,end,d,cap,speech=null) {
   const seconds=Number(d.seconds??8),resolution=d.resolution||'720P';
   check(cap.durations.includes(seconds)&&cap.resolutions.includes(resolution),'当前模型未确认支持该时长或分辨率');
   const lens=d.camera||'follow',acting=d.acting||'natural';
@@ -80,7 +80,7 @@ function compose(start,end,d,cap) {
     '表演：'+mood[acting]+'。摄影：'+camera[lens]+'。',
     ...action.map(x=>'('+x.start+'s–'+x.end+'s) '+x.action),
     '过渡：'+bridge+'。环境：'+ambient+'。',
-    '保持相同五官、发型、年龄、服饰、身材、屏幕方位及道具数量。不要增加人、手臂、文字、招牌或霓虹。无字幕，无对白，无音乐。'
+    '保持相同五官、发型、年龄、服饰、身材、屏幕方位及道具数量。不要增加人、手臂、文字、招牌或霓虹。无字幕。',require('./dialogue-score').prompt(speech)
   ].join('\n');
   return {seconds,resolution,camera:lens,acting,beats:action,ambient,bridge,people:people.map(({action,...a})=>a),warnings,prompt};
 }
