@@ -1,6 +1,7 @@
 'use strict';
 const {createHash,randomUUID:id}=require('crypto');
 const Scope=require('./project-scope'), Board=require('./board'), C=require('./casting');
+const Art=require('./art-direction'),QA=require('./art-review');
 const sha=b=>createHash('sha256').update(Buffer.isBuffer(b)?b:JSON.stringify(b)).digest('hex');
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const fields=['side','position','face','gaze','emotion','pose','hand','prop','cuff'];
@@ -133,24 +134,55 @@ function create(api,helpers){
     if(!sceneKey)warnings.push('场次未认领');
     if(d.jump&&!warnings.length)warnings.push('明确时间跳切');
     const plan={projectId:p.id,episode:episode(),shotId:s.id,source:sha([s.id,s.imagePrompt,s.sceneId]),number:clean(d.number||index+1),sceneKey,sceneVersion:scene?.id,layout,override,masterId,axis,actors,warnings,parts,bytes,model:model.model,size:model.size,strategy:multi?'独立多图':'多人合并参考板',camera:clean(d.camera||'侧向平视'),frame:clean(d.frame||s.framing||'中景'),transition:clean(d.transition),jump:!!d.jump,cut:!!d.cut,locked:!!d.locked};
+    const art=plan.art=Art.resolve(p,s,d.art);
+    if(art.stageOnly)check(layout&&actors.every(a=>a.action),'使用纯调度时，请填写场景布局及每位演员的动作');
+    const visual=Art.direct(art,s.imagePrompt,[plan.frame,plan.camera,axis,layout,override,plan.transition],masterId);
+    art.notes=visual.notes;
+    if(art.active&&prior?.art?.active&&prior.art.profile.preset!==art.profile.preset)warnings.push('同场美术方案发生变化');
+    if(art.active&&master?.plan?.actors?.length)warnings.push('带人物的环境参考可能重复旧动作');
     const describe=o=>fields.map(k=>o[k]).join('、');
-    const prompt=[s.imagePrompt,'导演约束优先，单一连续画面，不画参考板、格子、文字标签、不重复人物、不串脸串装。',
-      plan.frame,plan.camera,axis,layout,override,masterId?(multi?'末图':'底部区域')+'只参考环境布局和光线，不增加人物':'',
+    const prompt=[art.brief,visual.source,'导演约束优先，单一连续画面，不画参考板、格子、文字标签、不重复人物、不串脸串装。',
+      ...visual.parts.slice(0,5),masterId?(multi?'末图':'底部区域')+(art.active?'仅参考固定布景，不继承照明、文字或人物':'只参考环境布局和光线，不增加人物'):'',
       ...actors.map((a,i)=>(multi?'图'+(2*i+1)+'与'+(2*i+2):'从左第'+(i+1)+'列上半身下全身')+'仅属于'+a.name+'，'+a.description+'；起态：'+describe(a.start)+'；动作：'+a.action+'；尾态：'+describe(a.end)),
-      d.jump?'明确时间跳切':'',plan.transition,/直视镜头|看向镜头/.test(s.imagePrompt)||actors.some(a=>[a.start.gaze,a.end.gaze].includes('镜头'))?'':'人物专注交流或道具，不看镜头，不摆拍'].filter(Boolean).join('。');
+      d.jump?'明确时间跳切':'',visual.parts[5],/直视镜头|看向镜头/.test(visual.source)||actors.some(a=>[a.start.gaze,a.end.gaze].includes('镜头'))?'':'人物专注交流或道具，不看镜头，不摆拍',
+      art.active?'参考照片仅锁定角色身份和穿着，场景照明按本镜美术方案执行。'+art.rules.join('。'):''].filter(Boolean).join('。');
     check(!local.test(prompt),'提示含本机路径，请移除');
     return {plan,model,prompt,refs,reference:{...inputs[0],others:inputs.slice(1)},digest:sha([plan,prompt,configHash(model),p.studio.rev,s.roleRefs,p.studio.bindings[C.bindingKey(s)],prior?.id])};
   }
   function list(ctx,cfg,p){
     const lib=state(p),draft=drafts.get(session(p));
-    return {models:models(cfg),scenes:lib.scenes,masters:sceneRefs(p).map(x=>({id:x.id,url:ctx.baseUrl+new URL(x.url).pathname})),shots:shots(p).map((s,i)=>{
+    return {art:Art.catalog(p),models:models(cfg),scenes:lib.scenes,masters:sceneRefs(p).map(x=>({id:x.id,url:ctx.baseUrl+new URL(x.url).pathname})),shots:shots(p).map((s,i)=>{
       const r=lib.records[key(s)],failed=lib.failures.includes(key(s));
       return {id:s.id,sceneKey:s.sceneId,people:suggest(ctx,p,s),saved:r?.draft,review:r?.review,failed,
-        draft:draft?.index===i?draft.patch:null,candidates:lib.candidates.filter(x=>x.key===key(s)).map(({id,url,used})=>({id,url:ctx.baseUrl+new URL(url).pathname,used}))};
+        draft:draft?.index===i?draft.patch:null,candidates:lib.candidates.filter(x=>x.key===key(s)).map(c=>({
+          id:c.id,url:ctx.baseUrl+new URL(c.url).pathname,used:c.used,quality:c.quality,
+          artLabel:c.plan?.art?.label,stale:c.record!==r?.id||!!r?.review||!matchesStyle(p,s,r,c)
+        }))};
     })};
   }
+  function matchesStyle(p,s,record,c){
+    const fresh=Art.resolve(p,s,record?.draft?.art);
+    return c.plan?.art ? fresh.stamp===c.plan.art.stamp : !fresh.active;
+  }
   function chat(ctx,cfg,p,t){
-    if(!p?.studio||t.length>100||!/多人参考|只预览不生成|只重试失败镜头|只改机位|两人不要看镜头/.test(t))return;
+    if(!p?.studio||t.length>160)return;
+    const n=t.match(/第\s*(\d+|[一二两三四五六七八九十])\s*(?:个)?(?:分)?镜/);
+    const num=n?(Number(n[1])||'零一二三四五六七八九十'.indexOf(n[1].replace('两','二'))):1;
+    const i=num-1,shot=shots(p)[i],rec=shot&&state(p).records[key(shot)];
+    let change;
+    try{change=Art.chatDraft(p,shot,t,rec?.draft)}catch(e){return '请核对美术指导：'+e.message}
+    if(change){
+      if(!shot)return '当前集没有这一个镜头，请核对集数和镜号。';
+      const context=p.title+' · 第 '+episode()+' 集 · 镜 '+num;
+      const last=state(p).candidates.filter(c=>c.key===key(shot)).at(-1)?.quality;
+      if(change.readOnly){
+        const style=Art.resolve(p,shot,rec?.draft?.art);
+        return context+' · '+(style.label||'沿用原画风')+'。'+(last?'最近候选：'+[...last.flags,...last.manual].join('；'):'暂未检测。')+' 打开导演调度查看美术指导。未生成。';
+      }
+      drafts.set(session(p),{index:i,patch:{art:change.art,focus:true}});
+      return context+' · 已预填「'+change.label+'」'+(change.art.profile.banNeon?'、禁用霓虹':'')+'。仅本镜草稿，未出图。导演调度 → 美术指导核对；可另存为全剧默认。';
+    }
+    if(!/多人参考|只预览不生成|只重试失败镜头|只改机位|两人不要看镜头/.test(t))return;
     const retry=t.includes('只重试失败镜头'),second=/第二镜|第2镜/.test(t);
     const rows=list(ctx,cfg,p).shots;
     const index=retry?rows.findIndex(x=>x.failed):second?1:0;
@@ -166,10 +198,27 @@ function create(api,helpers){
   async function endpoint(ctx,cfg,p,b){
     check(p.studio,'请先打开角色库');
     if(b.action==='directionList')return list(ctx,cfg,p);
+    if(b.action==='directionArtSave'){
+      check(!Scope.current()?.foreign&&p.id===b.projectId&&Number(b.episode)===episode(),'请先在对话中继续本项目');
+      check(!running.has(p.id)&&!p.generating&&!p.studio.plan?.running,'请先等待本项目任务结束');
+      if(Art.save(p,b)){drafts.delete(session(p));ctx.db.save(true)}
+      return Art.catalog(p);
+    }
     const s=shots(p).find(x=>x.id===b.shotId);
     check(s&&b.projectId===p.id&&Number(b.episode)===episode(),'请重新选择项目和镜头');
     const lib=state(p),k=key(s),old=lib.records[k],who=session(p);
     check(!running.has(p.id)&&!p.generating,'项目有任务在途');
+    if(b.action==='directionInspect'){
+      const c=lib.candidates.find(x=>x.id===b.candidate&&x.key===k);
+      check(c&&available(ctx,c)&&!Scope.current()?.foreign,'请核对项目与候选图');
+      const bytes=require('fs').readFileSync(api.mediaFileFromUrl(ctx,c.url));
+      check(sha(bytes)===c.outputHash,'候选文件已变化，请核对');
+      const art=Art.resolve(p,s,b.art||old?.draft?.art);
+      check(art.active,'请先在上方选择美术方案');
+      running.add(p.id);
+      try{return await QA.review(bytes,art,c.plan.actors.length,undefined,c.plan.actors)}
+      finally{running.delete(p.id)}
+    }
     if(b.action==='directionPreview'){
       const out=build(ctx,cfg,p,s,b.draft);
       const token=id();
@@ -181,6 +230,8 @@ function create(api,helpers){
     if(b.action==='directionAdopt'){
       const c=lib.candidates.find(x=>x.id===b.candidate&&x.key===k);
       check(c&&available(ctx,c)&&old?.id===c.record&&!old.review,'候选已过期，请重新预览');
+      check(matchesStyle(p,s,old,c),'美术版本已变化，请重新预览');
+      if(c.plan.art?.active)check(b.reviewed===true,'请先核对亮度、招牌、人物与动作，再采用候选');
       const images=p.assets.image||=[],match=a=>a.groupKey===s.id&&Number(a.episode||1)===episode();
       check(sha(require('fs').readFileSync(api.mediaFileFromUrl(ctx,c.url)))===c.outputHash,'候选文件已变化');
       const fresh=build(ctx,cfg,p,s,old.draft);
@@ -188,7 +239,7 @@ function create(api,helpers){
       if(c.used)return {used:true};
       (lib.history??=[]).push(...images.filter(match));
       for(const x of lib.candidates)if(x.key===k)x.used=x===c;
-      p.assets.image=images.filter(a=>!match(a)).concat({id:p.id+'-img-'+s.id,groupKey:s.id,section:'image',title:s.title,episode:episode(),status:'ready',url:c.url,thumbUrl:c.url,meta:{direction:c.plan,roleRefs:c.roleRefs}});
+      p.assets.image=images.filter(a=>!match(a)).concat({id:p.id+'-img-'+s.id,groupKey:s.id,section:'image',title:s.title,episode:episode(),status:'ready',url:c.url,thumbUrl:c.url,meta:{direction:c.plan,roleRefs:c.roleRefs,quality:c.quality}});
       api.syncDramaSections(p);ctx.db.save(true);return {used:true};
     }
     check(![p.studio.plan,p.studio.book].some(q=>q&&['running','paused','cancelling'].includes(q.state)),'请先结束在途角色任务');
@@ -221,7 +272,10 @@ function create(api,helpers){
     try{
       const result=await api.runDramaGeneration(ctx,cfg,p.id,{directed:out});
       const media=api.saveMedia(ctx,result.buffer,result.mime,'direction');
-      const candidate={id:id(),key:k,record:record.id,status:'success',url:media.url,mime:media.mime,plan,roleRefs:result.roleRefs,outputHash:sha(result.buffer)};
+      const prev=all[all.indexOf(s)-1];
+      const ref=prev&&!plan.cut&&lib.candidates.filter(c=>c.key===key(prev)&&c.plan.sceneKey===plan.sceneKey&&c.used).at(-1);
+      const quality=await QA.review(result.buffer,plan.art,plan.actors.length,ref?.quality?.mean,plan.actors);
+      const candidate={id:id(),key:k,record:record.id,status:'success',url:media.url,mime:media.mime,plan,quality,roleRefs:result.roleRefs,outputHash:sha(result.buffer)};
       lib.candidates.push(candidate);
       lib.failures=lib.failures.filter(x=>x!==k);
       ctx.db.save();return candidate;

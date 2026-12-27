@@ -2344,7 +2344,7 @@ async function generateSingleDramaKeyframe(ctx, cfg, project, targetQuery, direc
       errorMsg: '',
       episode: 1,
       remoteUrl: out.remoteUrl || '',
-      meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [] },
+      meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [], art:out.art, quality:out.quality },
     };
     project.assets.image = (project.assets.image || []).filter((a) => a.id !== imgAsset.id).concat([imgAsset]);
     if (!project.coverUrl) {
@@ -2465,7 +2465,7 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
             errorMsg: '',
             episode: 1,
             remoteUrl: out.remoteUrl || '',
-            meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [] },
+            meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [], art:out.art, quality:out.quality },
           };
           project.assets.image = project.assets.image.filter((a) => a.id !== imgAsset.id).concat([imgAsset]);
           roleStudio.checkShots(project);

@@ -37,6 +37,7 @@
     dir.onclick=()=>open(state?.projectId,state?.episode,null,'direction');el.after(dir);
   }
   const styles=[
+    '.art{background:var(--soft)}.art .row{gap:6px}.art #artMode{margin-left:auto;color:var(--accent);font-size:12px}.artPresets,.artTools{margin:10px 0}.artPresets button{flex:1 1 100px}.artPresets button.active{background:var(--accent);color:white}.art details,.art small,.art label:has(input[type=checkbox]){margin:6px 0}.art details summary{font-weight:600;padding:4px 0}.artCandidate{display:grid;grid-template-columns:minmax(105px,30%) minmax(0,1fr);gap:12px}.artCandidate img{width:100%;height:auto;max-height:360px;object-fit:contain}.artQA{padding:8px 0}.artQA small{margin:5px 0}#direction{overflow-wrap:anywhere}#direction .grid{grid-template-columns:repeat(2,minmax(0,1fr))}#direction input,#direction select{min-width:0}#direction button{white-space:normal;max-width:100%}@media(max-width:760px){main:has(#direction){grid-template-columns:minmax(0,1fr)}main:has(#direction) aside{display:none}#direction .grid,.artCandidate{grid-template-columns:minmax(0,1fr)}.artPresets button{flex:1 1 40%}}',
     ':host{color-scheme:light dark}*{box-sizing:border-box}dialog{--fg:#252230;--sub:#686074;--line:#e8e4ed;--bg:#fff;--soft:#f8f6fc;--accent:#7136d5;background:var(--bg);color:var(--fg);border:1px solid var(--line);width:min(1110px,96vw);height:min(830px,94vh);max-width:none;max-height:none;border-radius:18px;padding:0;box-shadow:0 16px 70px #27154336;font:13px/1.55 -apple-system,system-ui,sans-serif}',
     'dialog::backdrop{background:#221b394d}@media(prefers-color-scheme:dark){dialog{--fg:#eee9f6;--sub:#b8b0c9;--line:#40394d;--bg:#201d28;--soft:#292532;--accent:#bd9bff}}',
     'article{height:100%;display:flex;flex-direction:column}header,nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{padding:14px 18px;border-bottom:1px solid var(--line)}header strong{flex:1;font-size:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}button,input,textarea,select{font:inherit;color:inherit;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;max-width:100%}button{cursor:pointer}button:not(:disabled):hover,button.active{border-color:var(--accent);color:var(--accent);background:var(--soft)}button:disabled{opacity:.46;cursor:default}button.primary{background:#763ade;color:#fff}button.primary:hover{background:#6730c7!important;color:white!important}button.warn,.warn{color:#cd6c20}p{margin:7px 0}h3{font-size:15px;margin:14px 0 8px}small,.muted{color:var(--sub);font-size:12px}small{display:block}main{flex:1;min-height:0;display:grid;grid-template-columns:240px 1fr}aside,section{min-width:0;overflow:auto;padding:14px 18px}aside{padding:13px;border-right:1px solid var(--line);background:var(--soft)}section{padding-top:0}nav{position:sticky;top:0;background:var(--bg);padding:12px 0;z-index:1;border-bottom:1px solid var(--line)}#summary{padding:10px 18px;color:var(--sub);background:var(--soft);max-height:118px;overflow:auto}#msg{color:#cc6324;margin:0 16px}#msg:not(:empty){padding:6px}input:not([type=checkbox]),textarea,select{display:block;width:100%;margin:4px 0 8px}input[type=checkbox]{accent-color:var(--accent)}select[multiple]{min-height:95px}textarea{resize:vertical}label{display:block;min-width:0}label:has([type=checkbox]){cursor:pointer}.grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px}.role{display:flex;align-items:center;width:100%;gap:8px;margin:5px 0;text-align:left;overflow-wrap:anywhere}img,.empty{flex:none;width:42px;height:48px;object-fit:cover;border-radius:7px;background:var(--soft)}.empty{display:grid;place-items:center;color:var(--sub)}.card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0;overflow-wrap:anywhere}.versions{display:flex;gap:8px;overflow:auto}.versions button{width:155px;flex:none;white-space:normal}.versions img{width:100%;height:148px;object-fit:contain}.job{padding:6px;border-top:1px solid var(--line);overflow-wrap:anywhere}.job small{display:inline}summary{cursor:pointer}#tasks{max-height:280px;overflow:auto}progress{width:100%;accent-color:#763ade}a{color:var(--accent)}@media(max-width:760px){main{grid-template-columns:170px 1fr}.grid{grid-template-columns:1fr}aside,section{padding:9px}nav{position:static}}'
@@ -168,10 +169,58 @@
     const input=(path,label,v)=>'<label>'+label+'<input data-path="'+path+'" value="'+esc(v)+'"></label>';
     const choose=(path,name,list,v)=>'<label>'+name+'<select data-path="'+path+'">'+list.map(([k,l])=>option(k,l,k===v)).join('')+'</select></label>';
     const flag=(k,label)=>'<label><input type="checkbox" data-path="'+k+'" '+(draft[k]?'checked':'')+'>'+label+'</label>';
+    function artControls(){
+      const libArt=lib.art,a=draft.art,p=a.profile;
+      const pick=(name,title,items,x)=>choose('art.'+name,title,Object.entries(items),x);
+      const names=Object.fromEntries(Object.entries(libArt.choices).map(([k,v])=>[k,v.label]));
+      const options=Object.values(libArt.choices).map(({profile:v,label})=>btn('artPick',label,v.preset,p.preset===v.preset?'active':'')).join('');
+      const number=(key,label,min,max,step)=>'<label>'+label+'<input type="number" data-path="art.profile.'+key+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+esc(p[key])+'"></label>';
+      return '<div class="card art" data-testid="art-panel">'+
+        '<div class="row"><strong>美术指导</strong><small>全剧 v'+libArt.rev+' · '+esc(names[libArt.profile.preset])+'</small>'+
+        '<span id="artMode">'+(a.scope==='shot'?'仅本镜':'跟随全剧')+'</span></div>'+
+        '<div class="row artPresets">'+options+'</div>'+
+        (p.preset==='original'?'<p class="muted">沿用原画风。选择美术方案后可调整布光、设定招牌并开启画面检查。</p>':
+        '<div class="grid">'+pick('mood','本镜情绪',libArt.moods,a.mood)+pick('time','本镜时段',libArt.times,a.time)+
+        number('exposure','曝光意图 · EV（−1.5 至 +2）',-1.5,2,0.1)+number('temperature','白平衡 · K（3000 至 7000）',3000,7000,100)+
+        pick('profile.saturation','饱和度',libArt.saturation,p.saturation)+input('art.profile.palette','主色与材质',p.palette)+'</div>'+
+        '<details '+(p.shop||p.decor?'open':'')+'><summary>场景与招牌规范</summary>'+
+        '<label>建筑、家具与光源<textarea data-path="art.profile.decor" maxlength="180" rows="2">'+esc(p.decor)+'</textarea></label>'+
+        '<div class="grid">'+pick('profile.signMode','招牌规则',libArt.signs,p.signMode)+
+        input('art.profile.shop','本镜店名 · 用于核对',p.shop)+'</div>'+
+        flag('art.profile.banNeon','禁用霓虹灯箱及彩色倒影')+'</details>'+
+        flag('art.stageOnly','仅用调度重构画面，跳过旧视觉提示（保留原稿）')+
+        '<small>曝光和色温为生成引导，非相机实测值。新图在本机检查，未自动重试。</small>')+
+        '<div class="row artTools">'+btn('artInherit','跟随全剧')+btn('artProject','存为全剧默认')+
+        (libArt.previous?btn('artRestore','恢复上一版默认'):'')+'</div>'+
+        '<small>全剧默认适用于后续分镜。店名、时段、情绪和纯调度开关只留在本镜。</small></div>';
+    }
+    function artPreview(a){
+      if(!a?.active)return '';
+      return '<div class="card art"><b>'+esc(a.label+' · '+a.moodLabel)+'</b><p>'+esc(a.brief)+'</p>'+
+        '<small>预期平均亮度 '+esc(a.range.join('–'))+' / 255。请核对人物和布景。</small>'+
+        a.notes.map(n=>'<small class="warn">'+esc(n)+'</small>').join('')+'</div>';
+    }
+    function artCheck(q){
+      if(!q)return '<small>历史图未做自动检查，请人工核对。</small>';
+      const measured=Number.isFinite(q.mean);
+      return '<div class="artQA"><b>本机画面检查 · '+(q.flags.length?'需复核':'待目检')+'</b>'+
+        (measured?'<p>平均亮度 '+q.mean+' / 255 · 暗部 '+q.shadowPct+'% · 高光溢出 '+q.clippedPct+'%</p>'+
+        '<small>检测到的脸 '+(q.faces??'—')+' · 手 '+(q.hands??'—')+' · 背景文字行 '+(q.ocr?.lines??'—')+' · 同名 '+(q.ocr?.matches??'—')+'</small>':'')+
+        q.flags.map(t=>'<p class="warn">'+esc(t)+'</p>').join('')+
+        '<small>'+esc(q.manual.join('；'))+'。识别数量仅作提示。</small></div>';
+    }
+    function candidate(c){
+      return '<div class="card artCandidate">'+
+        '<div>'+image(c.url)+'</div><div><strong>'+esc(c.artLabel||'原画风')+' · '+(c.used?'已采用':c.stale?'历史候选':'本镜候选')+'</strong>'+
+        artCheck(c.quality)+btn('artInspect','用当前方案本机检查',c.id)+
+        (c.used||c.stale?'':btn('dirAdopt','采用该候选替换正式镜',c.id))+'</div></div>';
+    }
     function load(){
       const s=lib.shots[i];if(!s){node.textContent='请先创建分镜';return}
       draft=structuredClone(s.saved||{number:i+1,sceneKey:s.sceneKey,actors:s.people.map(x=>({slug:x.slug})),portrait:true});
       Object.assign(draft,s.draft);
+      draft.art={scope:'project',time:'source',mood:'auto',stageOnly:false,...draft.art};
+      if(draft.art.scope!=='shot'||!draft.art.profile)draft.art.profile=structuredClone(lib.art.profile);
       for(const a of draft.actors){a.start??={};a.end??={}}
       render();
     }
@@ -180,6 +229,7 @@
       const s=lib.shots[i];
       node.innerHTML='<h3>'+esc(data.title)+' · 第 '+episode+' 集 · 导演调度</h3><div class="row">'+lib.shots.map((x,j)=>btn('dirShot','镜 '+(j+1)+(x.failed?' · 失败':x.review?' · 待复核':x.saved?' · 已确认':' · 建议'),j,j===i?'active':'')).join('')+'</div>'+
         '<div class="card">'+choose('modelKey','仅本计划使用',lib.models.map(m=>[m.key,m.label]),draft.modelKey)+flag('portrait','竖屏 1152 × 2048')+flag('board','多人合并参考板（单图通道必选）')+'</div>'+
+        artControls()+
         '<h3>场景资产 · 版本固定，局部覆盖仅本镜</h3>'+choose('sceneVersion','场景主版',[['','认领 / 保存新版本'],...lib.scenes.map(x=>[x.id,x.sceneKey+' v'+x.version+' · '+x.layout])],draft.sceneVersion)+
         input('sceneKey','场次标识（无编号须认领）',draft.sceneKey)+input('layout','时段、门窗柜台、灯桌、常驻与移动道具、光向、站位与视线轴',draft.layout)+
         choose('masterId','环境参考',[['','仅文字 · 待选母图'],...lib.masters.map((x,j)=>[x.id,'场景 / 候选 '+(j+1)+' · '+x.id.slice(-6)])],draft.masterId)+lib.masters.map((x,j)=>esc(j+1)+image(x.url)).join('')+
@@ -193,12 +243,14 @@
         }).join('')+'<select id="dirPerson">'+data.characters.filter(c=>!draft.actors.some(a=>a.slug===c.slug)).map(c=>option(c.slug,c.name+' · '+c.slug.slice(-5))).join('')+'</select>'+btn('dirAdd','添加出演者')+
         input('transition','补过渡建议（不改镜数或对白）',draft.transition)+flag('cut','明确转场')+flag('jump','刻意时间跳切')+flag('locked','锁定本镜与参考')+
         btn('dirPreview','只预览不生成','','primary')+'<div id="dirResult" aria-live="polite"></div>'+
-        s.candidates.map(c=>'<div class="card">'+image(c.url)+(c.used?'已采用':btn('dirAdopt','采用该候选替换正式镜',c.id))+'</div>').join('');
+        (s.candidates.length?'<h3>分镜候选 · '+s.candidates.length+'</h3>':'')+
+        [...s.candidates].reverse().map(candidate).join('');
     }
     node.oninput=e=>{
       const path=e.target.dataset.path;if(!path)return;
       const keys=path.split('.'),last=keys.pop(),obj=keys.reduce((o,k)=>o[k],draft);
       obj[last]=e.target.type==='checkbox'?e.target.checked:e.target.value;
+      if(path.startsWith('art.profile.')){draft.art.scope='shot';find('#artMode').textContent='仅本镜'}
       if(last==='faceKey'||last==='bodyKey')delete obj.versions;
       token=null;revision++;find('#dirResult').textContent='已编辑，请重新预览';
       if(path==='sceneVersion'){
@@ -213,17 +265,57 @@
       e.stopPropagation();if(working)return;
       const {act,key}=button.dataset,s=lib.shots[i],shotId=s.id;
       if(act==='dirShot'){i=+key;return load()}
+      if(act==='artPick'){
+        const a=draft.art,old=a.profile;
+        a.scope='shot';
+        a.profile={...lib.art.choices[key].profile,shop:old.shop,decor:old.decor};
+        if(key==='original')a.stageOnly=false;
+        return render();
+      }
+      if(act==='artInherit'){
+        draft.art.scope='project';draft.art.profile=structuredClone(lib.art.profile);
+        if(draft.art.profile.preset==='original')draft.art.stageOnly=false;
+        return render();
+      }
       if(act==='dirAdd'){if(val('dirPerson'))draft.actors.push({slug:val('dirPerson'),start:{},end:{}});return render()}
       if(act==='dirRemove'){draft.actors.splice(+key,1);return render()}
       if(act==='dirLeft'){draft.actors.splice(+key-1,0,...draft.actors.splice(+key,1));return render()}
       const serial=revision;
       try{
         working=true;$('#msg').textContent='';
+        if(act==='artInspect'){
+          button.disabled=true;button.textContent='本机检查中…';
+          try{
+            const report=await send('directionInspect',{shotId,candidate:key,art:draft.art});
+            if(node.isConnected&&revision===serial){
+              button.parentElement.querySelector('.artQA,small')?.remove();
+              button.insertAdjacentHTML('beforebegin',artCheck(report));
+            }
+          }finally{button.disabled=false;button.textContent='用当前方案本机检查'}
+          return;
+        }
+        if(act==='artProject'||act==='artRestore'){
+          const restore=act==='artRestore';
+          if(!confirm((restore?'恢复上一版全剧美术？':'保存为本剧后续分镜的默认美术？')+' 保留已有图片，不发起生成。'))return;
+          const profile={...draft.art.profile,shop:''},keepLocal=!!draft.art.profile.shop&&!restore;
+          const next=await send('directionArtSave',{artRev:lib.art.rev,profile,confirm:true,restore});
+          if(!node.isConnected)return;
+          lib.art=next;
+          if(serial!==revision){$('#msg').textContent='全剧已保存；本镜编辑尚未保存，请重新预览';return}
+          if(!keepLocal){
+            draft.art.scope='project';draft.art.profile=structuredClone(next.profile);
+            if(next.profile.preset==='original')draft.art.stageOnly=false;
+          }
+          const latest=await send('directionList');
+          if(!node.isConnected)return;
+          lib=latest;render();$('#msg').textContent='全剧默认已更新 · v'+next.rev+'，未重新生成';return;
+        }
         if(act==='dirPreview'){
           const {plan:p,token:t,board}=await send('directionPreview',{shotId,draft});
           if(!node.isConnected||serial!==revision)return;
           token=t;
           find('#dirResult').innerHTML='<h3>预览 · 未生成 · '+esc(p.strategy)+' · '+esc(p.model)+'</h3>'+
+            artPreview(p.art)+
             (board?'<img style="width:100%;height:340px;object-fit:contain" src="'+board+'">':'')+
             p.actors.map(a=>'<div class="card">'+a.versions.map(v=>image(data.slots.find(t=>t.selected===v)?.versions.find(x=>x.id===v)?.url)).join('')+
               esc(a.name+' · '+a.outfit+' · 定妆 '+a.anchor+' · '+a.angles.join('/')+' · '+a.versions.join('/')+' · '+Object.values(a.start).join(' / ')+' → '+Object.values(a.end).join(' / '))+'</div>').join('')+
@@ -234,8 +326,8 @@
           return;
         }
         if(act==='dirAdopt'){
-          if(!confirm('替换正式分镜并保留历史？'))return;
-          await send('directionAdopt',{shotId,candidate:key});
+          if(!confirm('已检查亮度、招牌、服饰和动作，替换正式分镜并保留历史？'))return;
+          await send('directionAdopt',{shotId,candidate:key,reviewed:true});
         }else{
           if(!token)return;
           if(act==='dirGenerate'&&!confirm('只提交一张候选，可能产生费用，不自动重试。'))return;

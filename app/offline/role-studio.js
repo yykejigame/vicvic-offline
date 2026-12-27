@@ -4,7 +4,8 @@ const D=require('./role-director');
 const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
-const BUILD='direction-10.0-094409';
+const Art=require('./art-direction'),QA=require('./art-review');
+const BUILD='art-11.0-202115';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});
@@ -819,11 +820,24 @@ function create(api) {
   async function keyframe(ctx,cfg,p,shot,prompt,prepared) {
     if(prepared)return director.send(ctx,cfg,p,shot,prepared);
     assert(!director.managed(p,shot),'本镜使用导演调度，请在导演面板确认单镜候选，原镜保留');
-    if(!p.studio) return api.generateImage(ctx,cfg,prompt,null);
+    const art=Art.resolve(p,shot);
+    if(art.active){
+      const visual=Art.direct(art,prompt);
+      prompt=art.brief+'。'+visual.source+'。'+art.rules.join('。');
+      art.notes=visual.notes;
+    }
+    const finish=async(result,count)=>{
+      if(art.active){
+        result.art=art;
+        result.quality=await QA.review(result.buffer,art,count);
+      }
+      return result;
+    };
+    if(!p.studio) return finish(await api.generateImage(ctx,cfg,prompt,null),0);
     const refs=selection(p,shot);
     if(!refs.length){
       assert(p.studio.bindings[C.bindingKey(shot)]||!(shot.archivedRoleRefs?.length||shot.roleRefs?.length),'旧人物引用待核对，请先确认分镜人物');
-      return api.generateImage(ctx,cfg,prompt,null);
+      return finish(await api.generateImage(ctx,cfg,prompt,null),0);
     }
     assert(!refs.some(r=>r.stale),'角色或引用已过期，请在角色库重新选择');
     assert(refs.every(r=>available(ctx,current(slot(p,r.key)))&&available(ctx,anchor(p,{slug:r.slug}))), '引用文件失效，请补图并核对');
@@ -833,7 +847,7 @@ function create(api) {
     assert(!/(?:file:\/\/|\/Users\/|\/private\/|https?:\/\/(?:127\.|localhost))/.test(prompt+spec),'画面提示含本机路径');
     const result=await api.generateImage(ctx,cfg,prompt+'。按顺序参考：'+spec,{...values[0],others:values.slice(1)},AbortSignal.timeout(120000));
     result.roleRefs=refs;
-    return result;
+    return finish(result,refs.length);
   }
   function capture(ctx,p,c,saved,out,ref,cfg) {
     const s=access(ctx,p);

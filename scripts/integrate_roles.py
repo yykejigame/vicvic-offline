@@ -80,7 +80,7 @@ function createDefaultConfig""")
         for _ in range(2):
             i=s.index(marker,offset)
             j=s.index('meta: { prompt: shot.imagePrompt }',i)
-            s=s[:j]+s[j:].replace('meta: { prompt: shot.imagePrompt }','meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [] }',1)
+            s=s[:j]+s[j:].replace('meta: { prompt: shot.imagePrompt }','meta: { prompt: shot.imagePrompt, roleRefs: out.roleRefs || [], art:out.art, quality:out.quality }',1)
             offset=j
     s=s.replace('    return { ok: true, asset: imgAsset, shot };','    roleStudio.checkShots(project);\n    return { ok: true, asset: imgAsset, shot };')
     s=swap(s,"    if (!o.onlyFailedVideo && !o.onlyVideo) {\n      project.generatingStep = 'characters';",

@@ -6,7 +6,7 @@
 #   ARCH=x64 ./scripts/build.sh       # x64
 #   BASE_DMG=/path/to/VicVic.dmg ./scripts/build.sh
 #
-# Requirements: macOS, node/npx (for @electron/asar), hdiutil, codesign, curl.
+# Requirements: macOS, node/npx (for @electron/asar), Xcode command line tools, hdiutil, codesign, curl.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,7 +41,14 @@ cp -RX "$MNT/VicVic.app" "$APP"
 
 # 4. Inject our patched asar and ad-hoc sign.
 cp "$WORK/2.3.5.asar" "$APP/Contents/Resources/app/2.3.5.asar"
+# Local Vision analysis: shipped alongside the ASAR, no runtime compiler needed.
+CPU="$ARCH"
+[ "$CPU" != x64 ] || CPU=x86_64
+mkdir -p "$APP/Contents/Helpers"
+xcrun swiftc -O -target "$CPU-apple-macos13.0" "$ROOT/scripts/art_probe.swift" -o "$APP/Contents/Helpers/VicVicArtProbe"
+codesign --force --sign - "$APP/Contents/Helpers/VicVicArtProbe"
 codesign --force --deep --sign - "$APP" >/dev/null
+codesign --verify --deep --strict "$APP"
 codesign --verify --verbose=1 "$APP" 2>&1 | tail -1
 
 # 5. Build distributable DMG.
