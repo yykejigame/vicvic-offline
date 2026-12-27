@@ -111,6 +111,13 @@
       });
     }
     if(state&&expanded===undefined)expanded=!state.projectId;
+    if(window.VicPipeline){
+      box.append(button('小说流水线',()=>window.VicPipeline.open(state?.projectId,state?.episode||1)));
+      if(state?.projectId&&sessionStorage.vicResumeBook===state.projectId){
+        delete sessionStorage.vicResumeBook;
+        window.VicPipeline.open(state.projectId,state.episode||1);
+      }
+    }
     box.append(button('最近制作',()=>{expanded=!expanded;refresh()}),
       button(state?.projectId?'切换 · 全部历史项目':'全部历史项目',()=>catalog()),button('新建短剧',newStory),recent);
     nextStep(box,state);bar.prepend(box);refresh();

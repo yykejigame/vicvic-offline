@@ -16,7 +16,7 @@ const Scope=require('./project-scope');
 const roleStudio = require('./role-studio').create({
   getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
   getDramaPrefs, generateImage, runDramaGeneration, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
-  ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
+  createDramaProject, ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
 });
 
 const DEFAULT_CONFIG = {
@@ -2390,6 +2390,7 @@ async function runDramaGeneration(ctx, cfg, projectId, opts = {}) {
   const o = opts || {};
   // A reviewed single-shot request must never continue into video, cut or the batch loop.
   if(o.directed)return generateSingleDramaKeyframe(ctx,cfg,project,o.directed.plan.shotId,o.directed);
+  if(project.pipeline)return {ok:false,error:'独立制作版请在小说流水线逐镜确认，不启动旧整批任务'};
   if(roleStudio.motionBusy(project))return {ok:false,error:'请先等待真实动态候选完成'};
   const save = () => {
     project.updatedAt = Date.now();

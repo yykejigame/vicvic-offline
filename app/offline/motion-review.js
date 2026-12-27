@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),{execFile}=require('node:c
 const round=n=>Math.round(100*n)/100;
 function review(q,seconds,people=0) {
   if(!q?.samples?.length||!q.width||!q.height)throw Error('未解码');
-  const flags=[],manual=['两人面貌、服饰、手势和视线','道具接触与消失、起身时的重心和脚步','前后画面与场景轴线'];
+  const flags=[],manual=['人物面貌、服饰、手势和视线','道具接触与消失、位移和动作落点','前后画面与场景轴线'];
   const still=[],jumps=[],bars=[];
   let last=0,start=null,low=0,total=0;
   function flush(){

@@ -37,6 +37,9 @@ function create(api,helpers={}){
         if(plan&&(plan.episode!==ep||plan.projectId!==p.id||plan.shotId!==s.id))return;
         list.push({id,number:index+1,kind,shotId:s.id,value:v,plan,style:plan?.art?.label||''});
       };
+      for(const f of (p.pipeline?.frames||[])){
+        if(f.ep===ep&&f.shotId===s.id&&f.outputHash)show(f,'pipeline',f.plan);
+      }
       for(const c of [...(lib.candidates||[])].reverse()){
         if(c.key!==key(s)||c.status!=='success'||!r||r.review||c.record!==r.id||!c.plan||!c.outputHash)continue;
         if(helpers.matchesStyle&&!helpers.matchesStyle(p,s,r,c))continue;
@@ -201,6 +204,11 @@ function create(api,helpers={}){
       const j=history.find(x=>x.id===b.jobId);
       check(j?.state==='ready'&&!j.stale&&b.reviewed===true,'请逐段核对可播放的候选');
       if(j.plan.speech)check(b.speechReviewed===true&&j.quality?.hasAudio!==false&&j.lip?.hasAudio!==false,'请核对说话人、嘴形、音色和音轨后再选用');
+      const script=p.pipeline?.episodes?.[ep]&&p.shots.find(s=>s.episode===ep&&s.id===j.plan.refs[0].shotId);
+      if(script?.beat){
+        const stop=require('./pipeline-cut').review(j,script);
+        check(!stop,stop);
+      }
       const file=api.mediaFileFromUrl(ctx,j.url);
       check(file&&fs.existsSync(file)&&sha(fs.readFileSync(file))===j.outputHash,'视频已变化');
       const current=inventory(p,ep);
@@ -246,6 +254,6 @@ function create(api,helpers={}){
     const total=inventory(p,ep).length;
     return prefix+'可用画面 '+total+' 张。打开「真实动态」，选首尾帧和动作时间线，预览后单独确认 1 次。此消息未提交生成。';
   }
-  return {endpoint,chat,busy};
+  return {endpoint,chat,busy,inventory,state};
 }
 module.exports={create};

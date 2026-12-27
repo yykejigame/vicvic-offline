@@ -15,7 +15,7 @@ def backend(s):
     s=swap(s,'const DEFAULT_CONFIG = {',"""const roleStudio = require('./role-studio').create({
   getDramaModelOptions, resolveVideoProfile, resolveImageProfile, resolveTextProfile, profileReady, completeTextModel, parseJsonLoose,
   getDramaPrefs, generateImage, saveMedia, isRemotePublicUrl, mediaFileFromUrl, syncDramaSections,
-  ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
+  createDramaProject, ensureDramaProjectForSession, buildDramaReply, buildDramaCardMeta, buildCharactersRichReply
 });
 
 const DEFAULT_CONFIG = {""")
@@ -159,6 +159,8 @@ def workspace(app):
     tag='    <script src="./assets/role-studio-ui.js"></script>'
     s=html.read_text()
     if tag not in s: html.write_text(swap(s,anchor,tag+'\n'+anchor))
+    pipe='    <script src="./assets/pipeline-ui.js"></script>'
+    if pipe not in html.read_text(): html.write_text(swap(html.read_text(),tag,pipe+'\n'+tag))
     results='    <script src="./assets/dialog-ui.js"></script>'
     if results not in html.read_text(): html.write_text(swap(html.read_text(),tag,results+'\n'+tag))
     for name,marker,old,new in [

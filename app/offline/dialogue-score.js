@@ -95,7 +95,7 @@ function prompt(score){
   const numbered=new Map(),role=a=>a.side+'侧的'+a.name;
   for(const line of score.lines)if(!numbered.has(line.slug))numbered.set(line.slug,numbered.size+1);
   return ['中文有声短剧，人声与口型同步，普通话自然对话。无配乐、无字幕。仅按下列时段、说话人和原句发音，不改词、不重复。',
-    score.mode==='reference'?'图1为开始构图，图2如有则为结束构图；按编号绑定每位角色的音色。':'按角色保持各自音色不变。',
+    score.mode==='reference'?'图1为开始构图，图2如有则为结束构图；按编号绑定每位角色的音色。':'按角色保持各自音色不变。'+score.lines.map(l=>l.name+'：'+l.voice).join('；'),
     ...score.lines.map(l=>(l.on/1000)+'–'+(l.off/1000)+'秒，仅'+role(l)+(score.mode==='reference'?'（音色参考音频'+numbered.get(l.slug)+'）':'')+'以'+l.emotion+'的语气说：“'+l.text+'” ；其余人闭口倾听，以眨眼和表情回应。'),
     '每句发音时说话者嘴唇可见，按音节张合，停顿时自然闭口。道具和运镜不能遮挡正在说话的嘴。台词以外无其他人声。'
   ].join('\n');
