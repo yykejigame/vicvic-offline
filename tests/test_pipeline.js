@@ -96,7 +96,11 @@ async function call(action,params={},code=200,endpoint='/drama/roles'){
  assert.equal(img,1);
  const motion=await call('pipelineMotionPreview',{shotId:id});
  assert.equal(motion.plan.refs[0].hash,pic.outputHash);
- assert.deepEqual(motion.plan.beats.map(v=>[v.start,v.end]),[[0,1],[1,3],[3,5]]);
+ const beats=motion.plan.beats,spoken=motion.plan.speech.lines[0];
+ assert.equal(beats.length,4);
+ assert.equal(beats[1].start,Math.floor(spoken.on/100)/10);
+ assert.equal(beats[1].end,Math.ceil(spoken.off/100)/10);
+ assert.deepEqual(beats.map(x=>x.end),[beats[1].start,beats[2].start,4.4,5]);
  assert.equal(motion.plan.speech.lines[0].name,'许澄');
  assert.equal(motion.plan.speech.mode,'native');
  assert(!motion.plan.prompt.includes('拖把'));
@@ -117,5 +121,5 @@ async function call(action,params={},code=200,endpoint='/drama/roles'){
  await call('pipelineFramePreview',{shotId:id},409);
  assert.equal(sha(server.ctx.db.data.dramas[other]),before);
  assert.equal(vid,0);
- console.log('PASS HTTP: import, dedup, scoped draft save, stale, 2 episodes, native 0/1/3/5, restart, missing cut blocked; external=0');
+ console.log('PASS HTTP: import, dedup, scoped draft save, stale, 2 episodes, native speech beats + deceleration, restart, missing cut blocked; external=0');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{if(server)await server.close();fs.rmSync(tmp,{recursive:true,force:true})});

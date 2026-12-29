@@ -4,7 +4,7 @@
 const {check,sha}=require('./motion-plan');
 const Cut=require('./cut-inspector'),Conform=require('./local-conform');
 const fps=30,round=n=>Math.round(n*100)/100;
-const revision='seams-17.3';
+const revision='seams-19.0';
 function profile(r){
   check(r.plan?.rows?.length===3&&r.videos?.length===3&&r.frames?.length===3,'需要完整的三镜素材');
   let n=0;

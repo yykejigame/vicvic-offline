@@ -29,7 +29,8 @@ const plan=Master.compose(setup,{line:'这是给我的？',reaction:'侧头',mot
 const ass={outputHash:'a'},r={id:'master',setup,plan,seconds:10,start:ass,end:{outputHash:'b'},master:{outputHash:'c'},status:'candidate',
   scan:{version:Guard.version,look:ok,scan:{frames:300,fps:30,width:720,height:1280,edges:[]}}};
 const payload=Master.videoPlan(r);
-assert.equal(payload.mode,'pair');assert.deepEqual(payload.refs.map(x=>x.hash),['a','b']);assert.equal(payload.speech.lines[0].slug,'b');
+assert.equal(payload.mode,'first');assert.deepEqual(payload.refs.map(x=>x.hash),['a']);
+assert.equal(Master.videoPlan({...r,plan:{...plan,clock:null}}).mode,'pair');assert.equal(payload.speech.lines[0].slug,'b');
 const angles=Cut.spec(r,{first:76,second:158});
 assert.deepEqual(angles.ranges.map(x=>[x.from,x.to]),[[0,76],[76,158],[158,300]]);
 for(const bad of [{first:-1},{second:189},{first:90,second:91},{zoom:4},{x:NaN}])assert.throws(()=>Cut.spec(r,bad));
@@ -41,7 +42,8 @@ assert.throws(()=>Master.compose(setup,{line:'x'.repeat(25)},10));
 const j={plan:{projectId:'p',refs:payload.refs,people:cast,seconds:10},outputHash:'c',episode:1,state:'ready',quality:{seconds:10,lowPct:15,samples:20,flags:[]}};
 const s={episode:1,id:'s',durationSec:10,beat:{}};
 assert(!QA.inspect(j,s).approved);
-j.integrity={...r.scan,source:Guard.binding(j),token:sha([Guard.version,r.scan.scan,r.scan.look])};
+const analysis={version:'settle-19',issues:[]};
+j.integrity={...r.scan,analysis,source:Guard.binding(j),token:sha([Guard.version,r.scan.scan,r.scan.look,analysis])};
 assert(Guard.accepts(j)&&QA.inspect(j,s).approved);
 j.outputHash='changed';assert(!Guard.accepts(j)&&!QA.inspect(j,s).approved);
 j.outputHash='c';j.integrity.scan.edges.push({frame:101});assert(!Guard.accepts(j));
@@ -56,7 +58,7 @@ const request=(action,inputs,who='one')=>box.endpoint({},{},p,v,1,{action:'pipel
   await assert.rejects(request('Preview',{...params,source:'foreign'}));
   await assert.rejects(request('Preview',{...params,seconds:19}));
   const a=await request('Preview',params);
-  assert.deepEqual([a.text,a.images,a.video],[1,2,0]);
+  assert.deepEqual([a.text,a.images,a.video],[1,1,0]);
   await assert.rejects(request('Keys',{token:a.token}));
   const consent={token:a.token,confirm:true,acceptBudget:true};
   await assert.rejects(request('Keys',consent,'other'));
@@ -69,6 +71,29 @@ const request=(action,inputs,who='one')=>box.endpoint({},{},p,v,1,{action:'pipel
   p.pipeline.masters=[{id:'m',episode:1,status:'blocked',calls:[],setup}];
   await assert.rejects(request('VideoPreview',{id:'m'}));
   await assert.rejects(request('Conform',{id:'m',confirm:true,reviewed:true,diagnosticOnly:true}));
+  const fs=require('node:fs'),os=require('node:os');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'budget19-'));
+  try{
+    const img=require('./fixture')(4);
+    fs.writeFileSync(path.join(dir,'asset.png'),img);
+    api.mediaFileFromUrl=()=>path.join(dir,'asset.png');
+    profile.video={model:'wan3.0-video',baseUrl:'http://127.0.0.1:1',motionAdapter:'wan3',supportsBase64:true,supportsDialogue:true,
+      submitPath:'/v1/videos/generations',pollPath:'/v1/videos/generations/{id}',submitBody:{input:{media:[{type:'first_frame'}]}}};
+    const j={id:'test19',episode:1,plan,checks:ok,status:'anchors',seconds:10,setup:{...setup,shotId:'x'},
+      start:{mime:'image/png',url:'asset',outputHash:sha(img)},calls:[],actorKey:Master.actorStamp(p,v,p.shots[0]),profileKey:sha(profile)};
+    p.pipeline.masters.push(j);
+    const send=(instance,action,extra={})=>instance.endpoint({mediaDir:dir},{},p,v,1,{action:'pipelineMaster'+action,id:j.id,...extra},'one');
+    const preview=await send(box,'VideoPreview');
+    assert.equal(preview.mode,'first');assert.equal(preview.video,1);
+    const confirmation={token:preview.token,confirm:true,acceptBudget:true,reviewed:true};
+    await assert.rejects(send(box,'Generate',{...confirmation,acceptBudget:false}));
+    await assert.rejects(send(Master.create(api,h),'Generate',confirmation));
+    await assert.rejects(send(box,'Generate',{...confirmation,reviewed:false}));
+    await assert.rejects(send(box,'Generate',confirmation));
+    assert.equal(j.calls.length,0);
+    assert.equal(Guard.score({reference,samples:[{...samples[0],visible:[true,false]}]},2,{still:true,speaker:1}).status,'unknown');
+    console.log('PASS video budget=1 first-frame only; missing budget, restart, absent review and replay submit zero');
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
   const chat=require(root+'/pipeline').create({},{}).chat(p,'如何处理擅自切镜');
   assert(chat.includes('同源三镜')&&chat.includes('未提交'));
   console.log('PASS cast coverage, swap, drift, position, clothes, occlusion, endpoints, master timing, raw guard, scoped consent, chat, stale tickets; paid=0');

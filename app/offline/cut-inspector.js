@@ -26,7 +26,23 @@ function distance(a,b){
 }
 // Read the decoded presentation order exactly once, never pad a frame at t=0.
 // Only two reduced luma planes are retained between chunks.
-async function deltas(file,meta){
+// Peak tile change on each side below the eyes. Persists no pixels.
+function localMotion(a,b,w){
+  const h=a.length/w,lanes=[0,0];
+  for(let y=Math.floor(h*.25);y<h;y+=h/8){
+    for(let x=0;x<w;x+=w/6){
+      let sum=0;
+      for(let j=y;j<y+h/8;j++){
+        const end=j*w+x+w/6;
+        for(let i=j*w+x;i<end;i++)sum+=Math.abs(b[i]-a[i]);
+      }
+      const side=Number(x>=w/2);
+      lanes[side]=Math.max(lanes[side],round(sum*48/a.length));
+    }
+  }
+  return lanes;
+}
+async function deltas(file,meta,local=false){
   const n=meta.duration<=20?180:72,bytes=n*(n*16/9);
   const child=spawn(ffmpeg(),['-nostdin','-v','error','-copyts','-threads','2','-i',file,
     '-map','0:v:0','-an','-sn','-dn','-vf','scale='+n+':'+(n*16/9)+':flags=area,format=gray',
@@ -43,6 +59,7 @@ async function deltas(file,meta){
         block.copy(current,fill,start,start+count);fill+=count;start+=count;
         if(fill!==bytes)continue;
         const d=previous?distance(previous,current):{mad:0,area:0,bias:0};
+        if(local&&previous)d.lanes=localMotion(previous,current,n);
         if(older&&diff.at(-1).mad>=16&&d.mad>=16&&distance(older,current).mad<8){diff.at(-1).flash=true;d.flash=true}
         diff.push(d);
         check(diff.length<=36100,'视频样本过长');
@@ -77,11 +94,11 @@ async function scan(file,marks){
   const ds=await deltas(file,meta);
   return {...classify(ds,meta,marks),width:meta.width,height:meta.height,audio:meta.audio};
 }
-async function hands(file,binary){
+async function hands(file,binary,settle=false){
   const tool=binary||(process.resourcesPath&&path.resolve(process.resourcesPath,'..','Helpers','VicVicMotionProbe'));
   if(!tool)return [];
   try{
-    const {stdout}=await run(tool,[file,'--handoff'],{timeout:120000,maxBuffer:500000,env:{PATH:'/usr/bin:/bin',HOME:process.env.HOME||''}});
+    const {stdout}=await run(tool,[file,settle?'--settle':'--handoff'],{timeout:120000,maxBuffer:500000,env:{PATH:'/usr/bin:/bin',HOME:process.env.HOME||''}});
     const list=JSON.parse(stdout);
     return Array.isArray(list)&&list.every(t=>Number.isInteger(t.frame))?list:[];
   }catch{return []}

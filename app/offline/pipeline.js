@@ -88,7 +88,7 @@ function create(api,H){
           const state=H.motion.state(ctx,j);
           const blocked=production.review(j,s);
           return {id:j.id,state:state.state,selected:state.selected,url:state.url,quality:state.quality,lip:state.lip,note:state.note,blocked,
-            gate:QA.inspect(j,s),integrity:j.integrity,coverage:j.plan.speech?.cast?.length||j.plan.people?.length,
+            canCorrect:!!(j.integrity?.analysis?.sync?.eligible&&j.plan.speech?.lines[0]?.take&&!j.correction),correction:j.correction,gate:QA.inspect(j,s),integrity:j.integrity,coverage:j.plan.speech?.cast?.length||j.plan.people?.length,
             cue:j.plan.speech?.lines?.map(l=>({start:l.on,end:l.off,measured:!!l.take}))||[]};
         });
         const speaker=Perform.speaker(episode,s.beat);
@@ -298,10 +298,12 @@ function create(api,H){
     throw Error('未知小说制作操作');
   }
   function chat(p,t){
-    if(p?.pipeline&&t.length<130&&/身份漂移|突然换人|暗切|擅自切镜|母镜|同源三镜|药盒交接|连续拍摄/.test(t)){
+    if(p?.pipeline&&t.length<130&&/尾帧|收势|收手|口型同步|口型提前|口型滞后|对白校正|身份漂移|突然换人|暗切|擅自切镜|母镜|同源三镜|药盒交接|连续拍摄/.test(t)){
       const ep=scope().ep||1,r=p.pipeline.masters?.filter(x=>x.episode===ep).at(-1);
-      return p.title+' · 第 '+ep+' 集。'+(r?'母镜：'+(r.reason||r.status)+'。'+(r.scan?'原片额外切点 '+r.scan.scan.extra.length+' 处。':''):'请先锁定同场两个人物和一件道具。')+
-        '可在「05 连戏与校准 → 同源三镜」查看首尾锚点、检查原片和本地分景。未提交付费任务。';
+      const a=r?.analysis,y=a?.sync;
+      const status=a?'尾部自然低运动 '+a.end.quietMs+' ms；'+(y?.offset==null?'时差证据不足':('嘴部相对声音 '+y.offset+' ms'))+'。':'先复检未剪全景。';
+      return p.title+' · 第 '+ep+' 集。'+status+(r?'母镜：'+(r.reason||r.status)+'。'+(r.scan?'原片额外切点 '+r.scan.scan.extra.length+' 处。':''):'请先锁定同场两个人物和一件道具。')+
+        '可在「05 连戏与校准 → 同源三镜」查看首尾锚点、检查原片和本地分景。04 试拍与成片中仅高置信且匹配干声可制作校正候选，不移动混音。未提交付费任务。';
     }
     if(p?.pipeline&&t.length<130&&/交接|多切|切点|重复松手|只返工|连戏验收/.test(t)){
       const ep=scope().ep,r=p.pipeline.rehearsals?.filter(q=>q.ep===ep).at(-1),a=r?.audit;

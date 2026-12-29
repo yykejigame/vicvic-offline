@@ -25,7 +25,7 @@ function create(api,helpers={}){
     return {id:j.id,state:status,label:local&&status==='submitting'?'本机口型预演中':title[status],created:j.created,plan:j.plan,progressAt:j.updated,
       note:interrupted?(local?'本机处理被中断，原片保留。':'任务中断。仅查询已受理的原任务，不会重新提交。'):j.note,
       canResume:status==='hold'&&!!remote,quality:j.quality,url:toUI(ctx,j.url),outputHash:j.outputHash,
-      selected:!!j.selected,stale:!!j.stale,drive:j.drive,lip:j.lip,integrity:j.integrity};
+      correction:j.correction,selected:!!j.selected,stale:!!j.stale,drive:j.drive,lip:j.lip,integrity:j.integrity};
   };
   function inventory(p,ep){
     const list=[],lib=p.direction||{};
@@ -135,7 +135,10 @@ function create(api,helpers={}){
       if(job.requiresGuard&&!existing&&plan.people?.length&&(plan.mode==='pair'||plan.speech)){
         const opening=assets[0].file,closing=plan.mode==='pair'?assets[1].file:opening;
         const count=plan.people.length;
-        job.pins=await Guard.compare(opening,closing,count,{still:true});
+        const speaker=plan.speech?.cast.findIndex(a=>a.slug===plan.speech.lines[0]?.slug);
+        job.pins=await Guard.compare(opening,closing,count,{still:true,speaker});
+        if(opening!==closing&&speaker!=null&&!job.pins.stop)
+          job.pins=await Guard.compare(opening,opening,count,{still:true,speaker});
         if(job.pins.stop){
           job.note='首帧人数或首尾外观不匹配，未提交视频。'+job.pins.reasons.join('；');
           stage('failed');return;
@@ -214,6 +217,40 @@ function create(api,helpers={}){
       void perform(ctx,p,j,{setting:current.setting,plan:j.plan,assets},id);
       return state(ctx,j);
     }
+    if(b.action==='motionCorrect'){
+      const j=history.find(x=>x.id===b.jobId),line=j?.plan.speech?.lines?.[0];
+      check(j?.state==='ready'&&!j.stale&&!j.correction&&line?.take&&p.pipeline?.episodes?.[ep]&&
+        j.integrity?.analysis?.sync?.eligible&&j.integrity.source===Guard.binding(j)&&b.token===j.integrity.token,
+        '请先复检本集原片并绑定同句干声');
+      const ref=inventory(p,ep).find(x=>x.id===j.plan.refs[0].id&&x.shotId===j.plan.refs[0].shotId);
+      check(ref&&read(ctx,ref).hash===j.plan.refs[0].hash,'首帧已更新');
+      const first=read(ctx,ref).file;
+      const original=()=>require('./screening').media(ctx,api,j.url,j.outputHash);
+      const file=original(),tag=Guard.binding(j);
+      check(!history.some(x=>x.correction?.source===tag),'本版本已有修正候选');
+      live.add(j.id);
+      return (async()=>{
+        const raw=await Guard.verify(file,first,j);
+        check(!raw.stop&&!raw.issues.filter(x=>!raw.analysis.issues.includes(x)).length&&
+          !raw.analysis.end.issues.length&&!raw.analysis.spikes.length&&raw.analysis.sync?.eligible&&
+          raw.analysis.sync.offset===j.integrity.analysis.sync.offset&&j.quality?.lowPct<65,'原片存在动作风险或复测不一致');
+        const fix=await require('./voice-patch').correct(ctx,api,p,ep,file,j.plan,raw.analysis.sync);
+        const saved=api.saveMedia(ctx,fix.bytes,'video/mp4','motion');
+        const copy={id:randomUUID(),episode:ep,plan:{...j.plan,speech:fix.speech},state:'ready',selected:false,
+          url:saved.url,outputHash:sha(fix.bytes),created:Date.now(),requiresGuard:true,
+          correction:{source:tag,...fix.report},note:'本机仅移动匹配的对白干声；未选用'};
+        const output=require('./screening').media(ctx,api,copy.url,copy.outputHash);
+        copy.quality=await Quality.inspect(output,first,null,copy.plan);
+        copy.lip=await Lip.inspect(output,fix.speech);
+        copy.integrity=await Guard.verify(output,first,copy);
+        const shot=p.shots.find(x=>x.id===ref.shotId&&x.episode===ep);
+        check(shot&&Guard.accepts(copy)&&require('./performance-qa').inspect(copy,shot).level==='check'&&
+          original()===file&&tag===Guard.binding(j)&&read(ctx,ref).hash===copy.plan.refs[0].hash,'修正候选复检未通过');
+        p.motionStudio.jobs.push(copy);
+        try{ctx.db.save(true)}catch(e){p.motionStudio.jobs.pop();throw e}
+        return state(ctx,copy);
+      })().finally(()=>live.delete(j.id));
+    }
     if(b.action==='motionIntegrity'){
       const j=history.find(x=>x.id===b.jobId);
       check(j?.state==='ready'&&!j.stale&&p.pipeline?.episodes?.[ep],'请先选择本集有效视频');
@@ -232,7 +269,7 @@ function create(api,helpers={}){
     if(b.action==='motionSelect'){
       const j=history.find(x=>x.id===b.jobId);
       check(j?.state==='ready'&&!j.stale&&b.reviewed===true,'请逐段核对可播放的候选');
-      if(j.requiresGuard||j.integrity)check(Guard.accepts(j),'角色或镜内切点复核未通过，不能选用');
+      if(p.pipeline?.episodes?.[ep]||j.requiresGuard||j.integrity)check(Guard.accepts(j),'角色或镜内切点复核未通过，不能选用');
       if(j.plan.speech)check(b.speechReviewed===true&&j.quality?.hasAudio!==false&&j.lip?.hasAudio!==false,'请核对说话人、嘴形、音色和音轨后再选用');
       const script=p.pipeline?.episodes?.[ep]&&p.shots.find(s=>s.episode===ep&&s.id===j.plan.refs[0].shotId);
       if(script?.beat){

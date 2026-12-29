@@ -76,7 +76,7 @@ function proposal(rows){
    const n=frame(r.seconds),limits=protect(r);
    const start=r.spoken?Math.min(Math.floor(n*.37),Math.max(0,limits.a-10)):r.reset?Math.floor(n*.22):0;
    const end=r.spoken?Math.min(n,Math.max(limits.b+10,start+60)):Math.min(n,start+(r.kind==='建立空间'?90:73));
-   return {number:r.number,in:start,out:end,shiftMs:r.sync?.recommendedMs||0,zoom:1,cx:.5,cy:.5};
+   return {number:r.number,in:start,out:end,shiftMs:0,zoom:1,cx:.5,cy:.5};
  });
 }
 function piece(n,from,to,opt){
@@ -95,20 +95,13 @@ function validate(audit,cuts){
    if(c.skip){check(c.skip===true&&!r.spoken,'只能略去无对白镜头');continue}
    const a=c.in,b=c.out,g=c.shiftMs??0;
    check(Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&b<=n&&b-a>=15,'镜头区间不合法或短于半秒');
-   check(Number.isInteger(g)&&Math.abs(g)<=300&&(g===0||r.spoken),'移轨仅支持单镜 ±300 ms');
+   check(g===0,'混合音轨不移位，请使用独立干声');
    const central=protect({...r,sync:null});
    if(r.spoken)check(a<=central.a&&b>=central.b,'不得截断第 '+r.number+' 镜的对白计划区间');
    const safe=protect(r);
    if(r.spoken&&(a>safe.a||b<safe.b)){
      check(c.reviewExtra===true,'第 '+r.number+' 镜的剪点涉及计划外声能，请复听');
      warnings.push(r.number);
-   }
-   if(g){
-     check(c.manual===true||r.sync.eligible&&g===r.sync.recommendedMs,'没有可靠时差，请勿盲目移轨');
-     check(r.timing.length===1&&r.sync.activity?.length,'缺少可校准的单句声轨');
-     const [left,right]=r.timing[0];
-     check(left+g>=ms(a)+40&&right+g<=ms(b)-40,'移轨可能截断计划对白');
-     check(g>0?ms(b)-g>=r.sync.activeEnd+40:ms(a)-g<=r.sync.activeStart-40,'移轨会截断有效声音');
    }
    const start=frame(r.at);
    const parts=[piece(r.number,start+a,start+b,c)];
@@ -132,10 +125,11 @@ function validate(audit,cuts){
 function soundtrack(pcm,edit){
  const out=Buffer.alloc(edit.frames*BPF);
  for(const s of edit.events){
-   const len=s.frames*SPF,k=s.shiftMs*48;
+   check(!s.shiftMs,'禁止移动混合声轨');
+   const len=s.frames*SPF;
    const before=edit.exact&&s.number===3?(edit.prelap||0)*SPF:0;
    const origin=Math.round((edit.audioOrigin||0)*48000);
-   const required=len-Math.abs(k)+before,src=s.from*SPF+Math.max(0,-k)+origin-before,dst=s.at*SPF+Math.max(0,k)-before;
+   const required=len+before,src=s.from*SPF+origin-before,dst=s.at*SPF-before;
    const count=Math.min(required,pcm.length/4-src);
    check(src>=0&&dst>=0&&count>768&&(count===required||edit.exact&&required-count<=SPF),'声轨长度不够');
    pcm.copy(out,dst*4,src*4,(src+count)*4);
@@ -188,16 +182,7 @@ async function render(file,bound,edit,progress,bin){
      '-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-t',String(edit.seconds),'-movflags','+faststart','result.mp4'],opt);
    const out=path.join(tmp,'result.mp4'),{video,audio}=await probe(out);
    check(+video.nb_frames===edit.frames&&Math.abs(video.duration-edit.seconds)<.04&&Math.abs(audio.duration-edit.seconds)<.055,'成片音画长度不符');
-   const residuals=[];
-   for(const r of edit.events.filter(e=>e.shiftMs)){
-     const score=bound.jobs[r.number-1].plan.speech;
-     const after={...score,lines:score.lines.map(l=>({...l,on:l.on+r.shiftMs-ms(r.in),off:l.off+r.shiftMs-ms(r.in)}))};
-     const {probe:q,data}=await Sync.measurements(out,r.at/FPS,r.frames/FPS,bin);
-     const measurement=Sync.analyze(q,after,data);
-     residuals.push({number:r.number,offset:measurement.offset,coverage:measurement.coverage,manual:r.manual});
-     if(!r.manual)check(measurement.offset!=null&&Math.abs(measurement.offset)<Math.abs(r.shiftMs),'复测没有足够证据确认时差缩小，请保留原声');
-   }
-   return {bytes:fs.readFileSync(out),residuals,srt:edit.exact?'':subtitles(edit,bound.jobs)};
+   return {bytes:fs.readFileSync(out),residuals:[],srt:edit.exact?'':subtitles(edit,bound.jobs)};
  }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 }
 function create(api,H){
@@ -217,20 +202,15 @@ function create(api,H){
        audits.set(id,audit);return audit;
      }
      const audit=fetchAudit(p,ep);
-     check(['pipelineConform','pipelineAudition'].includes(b.action)&&b.confirm===true&&b.screenOnly===true&&audit&&audit.key===bound.key&&audit.key===b.key,'请先检查当前底片，本机试剪不改变正式选用');
-     let edit;
-     if(b.action==='pipelineAudition'){
-       const row=audit.rows.find(x=>x.number===b.number&&x.spoken);
-       check(row&&b.shiftMs!==0,'请选择对白镜及非零时差');
-       edit=validate({...audit,rows:[row]},[{number:row.number,in:0,out:frame(row.seconds),shiftMs:b.shiftMs,manual:true}]);
-       edit.digest=sha(['audition',edit.digest]);
-     }else edit=validate(audit,b.cuts);
+     check(b.action!=='pipelineAudition'&&b.cuts?.every(c=>!c.shiftMs),'禁止移动混合音轨，请在单镜使用匹配的独立干声');
+     check(b.action==='pipelineConform'&&b.confirm===true&&b.screenOnly===true&&audit&&audit.key===bound.key&&audit.key===b.key,'请先检查当前底片，本机试剪不改变正式选用');
+     const edit=validate(audit,b.cuts);
      const existing=(p.pipeline.edits||[]).find(c=>c.ep===ep&&c.digest===edit.digest);
      if(existing){Media.media(ctx,api,existing.url,existing.outputHash);return {digest:edit.digest,reused:true}}
      const out=await render(file,bound,edit,tick);
      check(bind(p,v,ep,b.source).key===audit.key&&source()===file,'渲染期间底片或镜表发生变化');
      const saved=api.saveMedia(ctx,out.bytes,'video/mp4','episode-edit');
-     const data={ep,source:b.source,cuts:b.cuts,audition:b.action==='pipelineAudition'?{number:b.number,shiftMs:b.shiftMs}:null,digest:edit.digest,created:Date.now(),seconds:edit.seconds,frames:edit.frames,
+     const data={ep,source:b.source,cuts:b.cuts,audition:null,digest:edit.digest,created:Date.now(),seconds:edit.seconds,frames:edit.frames,
        warnings:edit.warnings,url:saved.url,outputHash:sha(out.bytes),residuals:out.residuals,srt:out.srt};
      (p.pipeline.edits??=[]).push(data);
      try{H.save(ctx,p)}catch(e){p.pipeline.edits.pop();throw e}

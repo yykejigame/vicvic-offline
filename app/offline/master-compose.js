@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const exec=require('node:util').promisify(require('node:child_process').execFile);
 const {sha,check}=require('./motion-plan'),{ffmpeg}=require('./dialogue-review');
 const Cuts=require('./cut-inspector'),Media=require('./screening'),Guard=require('./cast-guard');
-const version='crop-v1';
+const version='crop-v2';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const even=x=>Math.floor(x/2)*2;
 function spec(r,input={}){
@@ -63,10 +63,21 @@ async function render(api,ctx,r,b){
     check(scan.frames===plan.frames&&scan.fps===plan.fps&&scan.audio&&input.digest===sound.digest&&input.packets===sound.packets&&
       Math.abs(input.duration-sound.duration)<.002&&Math.abs(avDelta)<=.002,'帧数、原声音频或音画起点变化，未输出');
     check(!scan.missing.length&&scan.edges.length===2&&!scan.extra.length&&!scan.flashes.length,'取景未能产生恰好两个清晰切点，调整取景中心后本机重试');
+    const first=Media.media(ctx,api,r.start.url,r.start.outputHash);
+    const actor=r.setup.receiver;
+    const sequence=await Guard.sequence(first,out,[
+      {startMs:0,slots:[0,1]},{startMs:marks[0]*1000/plan.fps,slots:[]},
+      {startMs:marks[1]*1000/plan.fps,slots:[actor]}]);
+    const review=await require('./settle').inspect(out,{seconds:r.seconds,
+      speech:{...r.plan.speech,cast:[r.plan.speech.cast[actor]]}},marks[1]*1000/plan.fps);
+    review.appearance=sequence.spans.map(t=>t.status);
+    if(sequence.stop||review.appearance.some(s=>!['screened','insert'].includes(s)))review.issues.push('取景后身份或切点待复核');
+    // Diagnostic reframes never clear a finding on the full-width original.
+    review.issues=[...new Set([...(r.findings||[]),...review.issues])];
     Media.media(ctx,api,r.master.url,r.master.outputHash);
     const bytes=fs.readFileSync(out);
     return {...plan,sourceHash:r.master.outputHash,outputHash:sha(bytes),url:api.saveMedia(ctx,bytes,'video/mp4','episode-edit').url,
-      scan,audioIdentical:true,deltaMs:Math.round(avDelta*1000),created:Date.now()};
+      scan,review,diagnosticOnly:true,audioIdentical:true,deltaMs:Math.round(avDelta*1000),created:Date.now()};
   }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 }
 module.exports={spec,render,audio};

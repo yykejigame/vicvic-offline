@@ -76,11 +76,11 @@ function sweep(rows,voice,limit=350){
   return {...best,zero:vals.find(v=>v.lag===0).r,margin:best.r-Math.max(...vals.filter(v=>Math.abs(v.lag-best.lag)>90).map(v=>v.r))};
 }
 function analyze(probe,score,data){
-  const unresolved=reason=>({recommendedMs:0,offset:null,eligible:false,reasons:[reason],coverage:0,activity:[]});
-  if(!probe?.audio||!data?.length)return unresolved('音轨未检出');
+  const unresolved=(reason,state='unknown')=>({state,confidence:'low',recommendedMs:0,offset:null,eligible:false,reasons:[reason],coverage:0,activity:[]});
+  if(!probe?.audio||!data?.length)return unresolved('音轨未检出','no-track');
   if(!score?.lines?.length||score.lines.length!==1)return unresolved('多句或无对白，仅支持逐句复核');
   const l=score.lines[0],db=envelope(data),a=activity(db),dur=db.length*10;
-  if(a.groups.length===0)return unresolved('人声频段没有稳定活动');
+  if(a.groups.length===0)return unresolved('人声频段没有稳定活动','silent');
   const nearby=a.groups.filter(g=>g.end>l.on-420&&g.start<l.off+500);
   const begin=Math.max(360,Math.min(l.on,...nearby.map(g=>g.start))-150);
   const finish=Math.min(dur-360,Math.max(l.off,...nearby.map(g=>g.end))+150);
@@ -97,7 +97,13 @@ function analyze(probe,score,data){
   const mid=(begin+finish)/2;
   const halves=[rows.filter(x=>x.t<mid),rows.filter(x=>x.t>=mid)].map(samples=>sweep(samples,voice));
   const rival=rows[0]?.others.map((_,i)=>sweep(rows.map(r=>({...r,m:r.others[i]})),voice).r)||[];
+  const rivalScore=Math.max(0,...rival);
+  const wrong=coverage>=.78&&rows.length>=26&&rivalScore>.55&&rivalScore>best.r+.15;
   const reasons=[];
+  if(wrong)reasons.push('疑似错人：倾听者与声能更吻合');
+  const times=[begin,...rows.map(r=>r.t),finish];
+  if(times.some((t,i)=>i&&t-times[i-1]>160))reasons.push('嘴部跟踪有长缺口');
+  if(nearby.some(g=>g.end>l.off+300||g.start<l.on-300))reasons.push('实测声能超出计划窗口');
   if(!nearby.length)reasons.push('计划时段附近无明显声能');
   if(coverage<.78||rows.length<26||span<.024)reasons.push('遮挡、人数或开合幅度不足');
   if(rival.some(r=>r>.38&&r>best.r-.08))reasons.push('说话人与倾听者难以区分');
@@ -105,13 +111,17 @@ function analyze(probe,score,data){
   if(best.r<.53||best.margin<.045)reasons.push('相关峰不显著或有多个可能时差');
   if(halves.some(h=>h.r<.3||Math.abs(h.lag-best.lag)>80))reasons.push('前后半句的估计不稳定');
   if(a.peak-a.noise<9)reasons.push('人声频段动态不足');
+  if(a.groups.length!==nearby.length)reasons.push('另有独立声能段，须核对分轨');
   const offset=reasons.length?null:best.lag;
   const safeHead=a.groups[0].start,safeTail=dur-a.groups.at(-1).end;
   const room=best.lag>0?safeTail:safeHead;
   if(offset!=null&&Math.abs(offset)>200)reasons.push('偏差过大，请核对说话人或重拍');
   if(offset!=null&&Math.abs(offset)>=60&&room<Math.abs(offset)+55)reasons.push('移轨可能截掉有效声音');
-  const eligible=reasons.length===0&&Math.abs(offset)>=60&&best.r-best.zero>=.095;
-  return {offset,eligible,recommendedMs:eligible?offset:0,coverage,span,reasons,tracked:rows.length,score:rnd(best.r),
+  const confidence=offset==null?'low':best.r>=.65&&best.margin>=.08&&coverage>=.88&&
+    halves.every(h=>h.r>=.48&&Math.abs(h.lag-best.lag)<=50)&&rivalScore<best.r-.15?'high':'medium';
+  const state=!nearby.length?'silent':wrong?'wrong-speaker':offset==null?'unknown':Math.abs(offset)<60?'aligned':offset<0?'early':'late';
+  const eligible=confidence==='high'&&reasons.length===0&&Math.abs(offset)>=60&&best.r-best.zero>=.095;
+  return {state,confidence,rivalScore:rnd(rivalScore),offset,eligible,recommendedMs:eligible?offset:0,coverage,span,reasons,tracked:rows.length,score:rnd(best.r),
     improvement:rnd(best.r-best.zero),margin:rnd(best.margin),support:halves.map(h=>[h.lag,rnd(h.r)]),
     activity:a.groups.map(x=>[x.start,x.end]),activeStart:safeHead,activeEnd:dur-safeTail,
     peakDb:Math.round(a.peak),unplanned:a.groups.some(g=>g.end<l.on-300||g.start>l.off+300)};

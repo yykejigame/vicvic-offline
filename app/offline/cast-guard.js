@@ -2,7 +2,8 @@
 const path=require('node:path'),fs=require('node:fs');
 const run=require('node:util').promisify(require('node:child_process').execFile);
 const {sha,check}=require('./motion-plan'),Cuts=require('./cut-inspector');
-const version='take-integrity-18.0';
+const Settle=require('./settle');
+const version='take-integrity-19.0';
 const tool=()=>process.resourcesPath&&path.resolve(process.resourcesPath,'..','Helpers','VicVicCastProbe');
 const round=n=>Math.round(n*1000)/1000;
 function fallback(reason){return {version,status:'unknown',stop:true,reasons:[reason],events:[],samples:0,coverage:0}}
@@ -12,6 +13,8 @@ function score(input,expected,opts={}){
   const order=opts.order??Array.from({length:expected},(_,i)=>i);
   if(![1,2,3].includes(expected)||reference.length!==(opts.referenceCount??expected)||order.length!==expected||
      new Set(order).size!==expected||order.some(i=>!Number.isInteger(i)||!reference[i]))return fallback('锚点人物数量或位置不可用');
+  if(opts.still&&opts.speaker!=null&&(samples[0].visible?.length!==expected||!samples[0].visible[opts.speaker]))
+    return fallback('首图说话人口部不可稳定识别，请换参考时点');
   if(!opts.still&&samples.length<3)return fallback('采样不足');
   const events=[],runs=new Map(),reasons=new Set();
   const min=opts.still?1:2;
@@ -113,14 +116,17 @@ async function endpoints(file){
   const meta=await Cuts.metadata(file);
   return boundarySpikes(await Cuts.deltas(file,meta),meta.fps);
 }
-const binding=j=>sha([version,j.episode,j.plan.projectId,j.plan.refs,j.plan.people,j.outputHash]);
+const binding=j=>sha([version,j.episode,j.plan.projectId,j.plan.refs,j.plan.people,j.plan.speech,j.plan.seconds,j.outputHash]);
 function accepts(j){
   const g=j.integrity;
-  return Boolean(g&&g.version===version&&g.source===binding(j)&&g.token===sha([version,g.scan,g.look])&&
+  return Boolean(g&&g.version===version&&g.source===binding(j)&&g.token===sha([version,g.scan,g.look,g.analysis])&&
+    g.analysis?.version===Settle.version&&!g.analysis.issues.length&&!g.scan.flashes?.length&&
     !g.stop&&g.scan?.frames>0&&g.scan.edges.length===0&&(!j.plan.people?.length||g.look&&!g.look.stop&&g.look.status==='screened'));
 }
 async function verify(file,anchor,j){
   const g=await inspect(file,anchor,j.plan.people?.length||0);
-  return {...g,source:binding(j)};
+  const analysis=await Settle.inspect(file,j.plan);
+  return {...g,analysis,source:binding(j),issues:[...g.issues,...analysis.issues],
+    token:sha([version,g.scan,g.look,analysis])};
 }
 module.exports={compare,score,observe,inspect,sequence,version,binding,accepts,verify,boundarySpikes,endpoints};

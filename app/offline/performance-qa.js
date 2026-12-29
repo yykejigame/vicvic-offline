@@ -1,7 +1,7 @@
 'use strict';
 const {sha,check}=require('./motion-plan');
 const Integrity=require('./cast-guard');
-const POLICY='dialogue-review-v18';
+const POLICY='dialogue-review-v19';
 function inspect(j,s){
   const q=j?.quality,lip=j?.lip,line=lip?.lines?.[0],cue=s.beat,answers=j?.plan?.speech?.lines;
   const errors=[],warnings=[],actions=[];
@@ -20,12 +20,14 @@ function inspect(j,s){
     if(line?.coverage<.65||line?.span<.025)warnings.push('可见度或张合幅度不足，建议单人正反打');
     if(line?.edge)warnings.push('时差触及搜索边界，数值仅作风险提示');
     if(line?.uncertain)warnings.push('时差证据不充分，请逐句复听');
+    if(lip?.hasAudio!==true||!Number.isFinite(line?.offset)||line?.uncertain||line?.edge||
+       !(line?.coverage>=.65)||!(line?.span>=.025))actions.push('音轨或口型证据不足，先复检或重拍');
     warnings.push(...(lip?.flags||[]),...(line?.risks||[]));
     if(Number.isFinite(line?.offset)&&Math.abs(line.offset)>=140)actions.push('疑似声画偏移达到 140 ms');
     if(warnings.some(x=>/误开口/.test(x)))actions.push('可能由其他演员误开口');
     if(warnings.some(x=>/未检测到有效音轨|对白窗口疑似静音/.test(x)))actions.push('核实对白是否缺失');
   }else if(answers?.length)errors.push('计划无对白，候选含对白');
-  if(j?.integrity||j?.requiresGuard||j?.plan.people?.length){
+  if(j?.integrity||j?.requiresGuard||j?.plan.people?.length||j?.plan.speech?.cast?.length||j?.plan.refs?.[0]?.hash&&j?.plan.mode){
     if(!Integrity.accepts(j))actions.push(...(j.integrity?.issues?.length?j.integrity.issues:['尚未完成角色及单镜连续性复检']));
     else warnings.push(...(j.integrity.issues||[]));
   }

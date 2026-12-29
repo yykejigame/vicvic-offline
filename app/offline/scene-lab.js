@@ -6,6 +6,17 @@ const {check,sha}=require('./motion-plan'),Transport=require('./motion-transport
 const Lip=require('./dialogue-review'),Score=require('./dialogue-score'),Motion=require('./motion-review');
 const Media=require('./screening'),safe=require('./episode-plan').safe;
 const Guard=require('./cast-guard'),Actions=require('./handoff'),Cuts=require('./cut-inspector'),Seams=require('./seam-planner');
+const Settle=require('./settle');
+// Review the complete width before any trim, then the actual derived edit.
+// The recipient only becomes the sole visible actor in the response range.
+async function reviewRange(file,r,origin,total,cueShift=0){
+  const line=r.plan.rows[2].speech.lines[0],actor=r.setup.cast[r.setup.receiver];
+  check(actor.slug===line.actor,'接收者与说话人不一致');
+  const on=Math.round(origin+line.startMs-cueShift);
+  const speech={cast:[{slug:actor.slug,side:'中'}],lines:[{slug:actor.slug,on,off:on+line.durationMs}]};
+  check(on>=origin&&on+line.durationMs<=total*1000,'取景截断对白');
+  return Settle.inspect(file,{seconds:total,speech},origin);
+}
 const durations=[5,4,6],names=['建立关系','动作衔接','反应与对白'];
 const cap={text:1,images:3,videos:3,seconds:15,resolution:'720P'};
 async function still(file,seconds){
@@ -241,6 +252,9 @@ function create(api,H){
         const lip=vp.speech?await Lip.inspect(file,vp.speech):null;
         check(q.samples>0&&Math.abs(q.seconds-row.seconds)<.2&&q.height>q.width&&(!vp.speech||q.hasAudio),'视频解码、比例或音轨不合格');
         const raw=await Guard.inspect(file,api.mediaFileFromUrl(ctx,frame.url),i===0?2:i===2?1:0,{locked:true});
+        const analysis=await Settle.inspect(file,vp);
+        raw.analysis=analysis;raw.issues.push(...analysis.issues);
+        raw.stop||=analysis.issues.length>0;
         const cuts=raw.scan;
         r.videos[i]={...movie,integrity:raw,outputHash:hash,firstFrame:frame.outputHash,seconds:q.seconds,lowPct:q.lowPct,jumps:q.jumps.length,cuts:cuts.edges,
           alerts:lip?(lip.flags?.length||0)+lip.lines.reduce((a,l)=>a+l.risks.length,0):0,lip};save(ctx,p);
@@ -271,7 +285,8 @@ function create(api,H){
             try{
               const g=await Guard.sequence(ref,file,[{startMs:0,slots:[0,1]},
                 {startMs:a.seconds*1000,slots:[]},{startMs:(a.seconds+b.seconds)*1000,slots:[actor]}]);
-              audit.continuity={version:g.version,stop:g.stop||g.spans.some(x=>x.status==='review'),spans:g.spans};
+              const analysis=await reviewRange(file,r,(a.seconds+b.seconds)*1000,audit.scan.frames/audit.scan.fps);
+              audit.continuity={version:g.version,analysis,stop:g.stop||!!analysis.issues.length||g.spans.some(x=>x.status==='review'),spans:g.spans};
             }catch{audit.continuity={stop:true,spans:[]}}
           }else audit.continuity={stop:true,spans:[]};
           check(source()===file&&Seams.stamp(p,r)===initial,'原片有变化，请刷新');
@@ -285,7 +300,7 @@ function create(api,H){
             !r.audit.scan.extra?.length&&!r.videos.some(v=>v?.integrity?.stop||v?.cuts?.length),
             '原片外观或切点未通过，不能用剪辑版本替代验收');
           const row=r.edits?.find(e=>e.digest===b.digest&&e.base===initial);
-          check(row,'未找到试剪候选');
+          check(row?.analysis?.version===Settle.version&&!row.analysis.issues.length,'候选尚未独立通过收势、切点和口型检查');
           Media.media(ctx,api,row.url,row.outputHash);
           const prior=row.review;
           row.review=Seams.review(row,b);
@@ -301,7 +316,17 @@ function create(api,H){
         const media=api.saveMedia(ctx,out.bytes,'video/mp4','episode-edit');
         const scan=await Cuts.scan(api.mediaFileFromUrl(ctx,media.url),expected);
         check(scan.audio&&scan.frames===out.frames&&source()===file&&Seams.stamp(p,r)===initial&&p.pipeline.rev===b.rev,'输出音画或底片版本不一致');
-        const entry={url:media.url,outputHash:sha(out.bytes),base:initial,digest:out.digest,created:Date.now(),
+        let analysis;
+        try{
+          const derived=api.mediaFileFromUrl(ctx,media.url);
+          const start=expected[1]*1000/30;
+          analysis=await reviewRange(derived,r,start,out.frames/30,out.events[2].in*1000/30);
+          const ref=Media.media(ctx,api,r.frames[0].url,r.frames[0].outputHash);
+          const look=await Guard.sequence(ref,derived,[{startMs:0,slots:[0,1]},
+            {startMs:expected[0]*1000/30,slots:[]},{startMs:start,slots:[r.setup.receiver]}]);
+          if(look.stop||look.spans.some(x=>x.status==='review'))analysis.issues.push('候选取景身份或切点异常');
+        }catch{analysis={issues:['未取得候选独立复检证据']}}
+        const entry={analysis,url:media.url,outputHash:sha(out.bytes),base:initial,digest:out.digest,created:Date.now(),
           frames:out.frames,seconds:out.seconds,prelap:out.prelap,ranges:out.events.map(e=>({in:e.from,out:e.from+e.frames,zoom:e.parts[0].zoom})),
           scan,perfectCount:scan.extra.length===0&&scan.missing.length===0&&scan.edges.length===2&&scan.flashes.length===0};
         (r.edits??=[]).push(entry);

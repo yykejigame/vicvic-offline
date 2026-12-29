@@ -5,7 +5,7 @@ const {id,hash,str,list,unique,active}=D;
 const Scope=require('./project-scope');
 const C=require('./casting');
 const Art=require('./art-direction'),QA=require('./art-review');
-const BUILD='master-18.0-062914';
+const BUILD='settle-19.0-072419';
 const ep=()=>Scope.current()?.ep||1;
 const old=q=>q&&!C.valid(q);
 const archive=q=>({id:q.id,state:'archived',total:q.jobs.length,issues:['旧计划只读，授权已作废'],jobs:[],legacy:true,success:0,reuse:0,failed:0,cancelled:0});

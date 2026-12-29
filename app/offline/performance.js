@@ -125,10 +125,10 @@ function prepare(ctx,api,H,p,ep,v,s,b,model){
 }
 function timing(s,b,ms){
   const total=s.durationSec*1000;
-  check(Number.isInteger(ms)&&ms>=200&&ms+250<=total,'对白超过时长，请缩短台词或重新拆镜');
+  check(Number.isInteger(ms)&&ms>=200&&ms+1000<=total,'对白超过时长，请缩短台词或重新拆镜');
   const spare=total-ms;
   const lead=Number(b.leadMs??Math.max(100,Math.min(s.index===1?500:1500,Math.round(spare*.32/100)*100)));
-  check(Number.isInteger(lead)&&lead>=100&&lead+ms<=total-100,'开口时间越界，头尾至少各留 0.1 秒');
+  check(Number.isInteger(lead)&&lead>=100&&lead+ms<=total-900,'开口时间越界，须留出收势和话毕呼吸时间');
   return {start:lead,end:lead+ms,pre:Math.floor(lead/100)/10,post:Math.ceil((lead+ms)/100)/10};
 }
 function draft(p,ep,v,s,b,frame){
@@ -140,10 +140,10 @@ function draft(p,ep,v,s,b,frame){
   check(!b.takeId||take,'计时干声不属于说话人或台词已修改');
   const timingPlan=voice?timing(s,b,take?.duration??x.lineMs):null;
   const speech=voice?{mode:'native',auto:false,lines:[{actor:voice.slug,text:x.line,take:take?.id||'',voice:take?.voice||voice.voice,
-    startMs:timingPlan.start,durationMs:x.lineMs,emotion:'自然克制，停连清晰'}]}:{mode:'silent',lines:[]};
+    startMs:timingPlan.start,durationMs:take?.duration??x.lineMs,emotion:'自然克制，停连清晰'}]}:{mode:'silent',lines:[]};
   const opening=x.number===1&&n===5;
-  const first=opening?1:timingPlan?.pre??Math.round(n*.25);
-  const last=opening?3:timingPlan?.post??Math.round(n*.72);
+  const first=timingPlan?.pre??Math.round(n*.25);
+  const last=timingPlan?.post??Math.round(n*.72);
   const speak=voice?voice.name+'说话时正面微偏，发音与嘴唇同时启动，吐字时下颌自然运动，句末收唇再动作，绝不提前，也不补话。手和道具始终在锁骨以下。':'';
   const cast=solo?'画面始终只有首图一人，倾听者在画外，不入画，不发声。':'演员不交换方位，倾听者闭口，以表情回应。';
   const move=voice?[
@@ -155,6 +155,7 @@ function draft(p,ep,v,s,b,frame){
     camera:sequence?.camera||(voice?'dialogue':'observe'),acting:'natural',speech,
     ambient:(v.style+'。自然现场环境声，无配乐、字幕、额外人声。').slice(0,246),
     bridge:(cast+'场次：'+x.scene+'。'+(sequence?.continuity||'')+'保持光向、衣装、人物身份和持物手，镜内不切镜不自行重构图。').slice(0,244),
-    beats:[{start:0,end:first,action:move[0]},{start:first,end:last,action:move[1]},{start:last,end:n,action:move[2]}]};
+    beats:[{start:0,end:first,action:move[0]},{start:first,end:last,action:move[1]},{start:last,end:n-.6,action:move[2]+'。末段按原轨迹减速，手落腰侧，持物人不变。'},
+      {start:n-.6,end:n,action:'维持落点，手指放松，闭口呼吸、自然眨眼，不抬手、不重新起势、不定格。'}]};
 }
 module.exports={fits,findActor,prepare,draft,timing,speaker};

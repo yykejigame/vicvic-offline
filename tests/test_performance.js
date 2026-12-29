@@ -35,9 +35,10 @@ for(const offset of [-300,-140,140,300]){
  assert.throws(()=>Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token,acceptWarnings:true}));
 }
 lip.lines[0].offset=null;
-assert.equal(Q.inspect(job,s).level,'listen');assert.throws(()=>Q.confirm(job,s,sign));
+assert.equal(Q.inspect(job,s).level,'retake');assert.throws(()=>Q.confirm(job,s,sign));
 assert.throws(()=>Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token}));
-job.performanceReview=Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token,acceptWarnings:true});
+assert.throws(()=>Q.confirm(job,s,{...sign,reviewToken:Q.inspect(job,s).token,acceptWarnings:true}));
+lip.lines[0].offset=40;job.performanceReview=Q.confirm(job,s,sign);
 assert(Q.inspect(job,s).approved);
 job.outputHash='changed';assert(!Q.inspect(job,s).approved);
 lip.lines[0].risks=['核对是否由甲误开口'];assert.equal(Q.inspect(job,s).level,'retake');

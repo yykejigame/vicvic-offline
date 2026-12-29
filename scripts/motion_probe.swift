@@ -92,7 +92,8 @@ let transform=try await track.load(.preferredTransform)
 let size=dimensions.applying(transform)
 // For handoff review keep only anonymous aggregate evidence, not landmarks.
 // Separation is a framing cue, never proof that either person owns a prop.
-if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--handoff" {
+let settle=CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--settle"
+if CommandLine.arguments.count==3 && (CommandLine.arguments[2]=="--handoff" || settle) {
     guard sec<=19 && transform.isIdentity && fps<=60 && size.width<=1920 && size.height<=2560 else {exit(6)}
     let reader=try AVAssetReader(asset:video)
     let output=AVAssetReaderTrackOutput(track:track,outputSettings:[kCVPixelBufferPixelFormatTypeKey as String:Int(kCVPixelFormatType_32BGRA)])
@@ -104,7 +105,7 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--handoff" {
     var rows=[[String:Double]](),n=0
     while let sample=output.copyNextSampleBuffer(){
         defer { n += 1 }
-        if n % every != 0 {continue}
+        if n % every != 0 && (!settle || Double(n)/fps < sec-0.65) {continue}
         guard let pixel=CMSampleBufferGetImageBuffer(sample) else {continue}
         autoreleasepool {
             let hands=VNDetectHumanHandPoseRequest(),faces=VNDetectFaceRectanglesRequest()
@@ -127,6 +128,16 @@ if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--handoff" {
                     return pts.count>=2 ? pts:nil
                 })
                 metrics["hands"]=Double(tips.count)
+                if settle {
+                    let boxes=(faces.results ?? []).filter{$0.confidence>0.45 && $0.boundingBox.width>0.04}.map{$0.boundingBox}
+                    let near=tips.filter { group in
+                        group.contains { tip in
+                            let point=CGPoint(x:tip.x,y:tip.y*size.width/size.height)
+                            return boxes.contains { $0.insetBy(dx:-0.025,dy:-0.02).contains(point) }
+                        }
+                    }
+                    metrics["nearFace"]=Double(near.count)
+                }
                 if tips.count>=2 {
                     var minGap=Double.infinity
                     for i in 0..<(tips.count-1){for j in (i+1)..<tips.count{

@@ -85,6 +85,18 @@ func record(_ im:CGImage,_ ms:Int) {
 if args[1]=="still"{
     guard let image=still(url) else{exit(3)}
     record(image,0)
+    // For speaking setups prove lip landmark visibility at the chosen anchor.
+    // Only boolean flags in actor order leave Vision.
+    let request=VNDetectFaceLandmarksRequest()
+    if (try? VNImageRequestHandler(cgImage:image,options:[:]).perform([request])) != nil {
+        let faces=(request.results ?? []).filter{$0.confidence>=0.45 && $0.boundingBox.width*CGFloat(image.width)>=28 && $0.boundingBox.height*CGFloat(image.height)>=30}
+        samples[0]["visible"]=faces.sorted{$0.boundingBox.midX < $1.boundingBox.midX}.map{ f -> Bool in
+            guard abs(f.yaw?.doubleValue ?? 0)<1.05,let lips=f.landmarks?.outerLips,
+                (f.landmarks?.innerLips?.pointCount ?? 0)>=4 else{return false}
+            let xs=lips.normalizedPoints.map{$0.x}
+            return ((xs.max() ?? 0)-(xs.min() ?? 0))*f.boundingBox.width*CGFloat(image.width)>=12
+        }
+    }
 }else{
     let asset=AVURLAsset(url:url,options:[AVURLAssetPreferPreciseDurationAndTimingKey:true])
     let duration=try await asset.load(.duration)

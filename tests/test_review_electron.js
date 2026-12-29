@@ -74,7 +74,7 @@ async function ui(){
     await panel.getByText('一条母镜，三个取景',{exact:true}).waitFor();
     await panel.getByLabel('交接物品').fill('信封');
     await panel.getByLabel('交接动作与接方回应动机').fill('递出信封并询问来意');
-    await panel.getByRole('button',{name:'预览首尾参考用量'}).waitFor();
+    await panel.getByRole('button',{name:'预览首帧参考用量'}).waitFor();
     assert.equal(await panel.getByText(/确认付费/).count(),0);
     await panel.locator('dialog').screenshot({path:'master-desktop.png'});
     await page.setViewportSize({width:390,height:844});

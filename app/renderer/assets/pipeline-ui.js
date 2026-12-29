@@ -265,9 +265,10 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        return;
      }
      const a=audit.scan;
-     if(!audit.continuity?.version)tile.append(button('本机复检原片人物和切点',async()=>{
+     if(!audit.continuity?.analysis)tile.append(button('本机复检原片人物和切点',async()=>{
        await api('pipelineLabInspect',{id:r.id,confirm:true});await fresh();jumpTile(r.id);
      },'',data.busy));
+     if(audit.continuity?.analysis)tile.append(sub(settleText(audit.continuity.analysis)));
      if(audit.continuity?.stop)tile.append(el('p','原始素材存在切点、角色变化或证据不足。试剪仅供对照，建议从双人建立镜改用同源三镜。','warn'));
      for(const part of audit.continuity?.spans||[])for(const e of part.events||[])
        tile.append(el('p',(e.from/1000).toFixed(2)+'–'+(e.to/1000).toFixed(2)+' 秒 · '+e.reason,'warn'));
@@ -319,10 +320,19 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
      return [a?'外观采样 '+a.samples+' 点 · 可比 '+Math.round(a.coverage*100)+'%':'未核对外观',
        c?'镜内切点 '+c.edges.length+' 处':'切点待查',...(check.issues||[])].join(' · ');
    }
+   function settleText(a){
+     if(!a)return '待复检未剪片';
+     const y=a.sync;
+     const confidence={low:'低',medium:'中',high:'高'};
+     const label={'wrong-speaker':'疑似错人','no-track':'无音轨',silent:'疑似无声',unknown:'证据不足',aligned:'近同步',early:'嘴部提前',late:'嘴部滞后'};
+     return '片尾低运动 '+a.end.quietMs+' ms'+(y?' · '+label[y.state]+' · 置信度'+confidence[y.confidence]+
+       (y.offset==null?'':' · 嘴部相对声音 '+y.offset+' ms')+' · 可见 '+Math.round(100*(y.coverage||0))+'%':'');
+   }
+   const patchText=y=>'仅调整干声 '+y.shift+' ms · 时差 '+y.before.offset+' → '+y.after.offset+' ms · '+y.frames+' 帧，视频流不变 · 待复听';
    function masterPage(tasks){
      const options=tasks.filter(t=>t.cast.length===2);
      if(!options.length){body.append(sub('请先在分镜审稿锁定双人同场镜头。'));return}
-     busyText='只新增候选。先确认首尾参考，再单独确认一条母镜。检查、取景和复看不调用模型。';
+     busyText='只新增候选。先确认首帧参考，再单独确认一条母镜。检查、取景和复看不调用模型。';
      const f=masterForm,t=options.find(x=>x.id===f.id)||options[0];
      f.id=t.id;
      const sources=[
@@ -345,7 +355,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
      };
      const change=()=>show('continuity');
      const sender=f.sender||0;
-     body.append(card(el('h2','一条母镜，三个取景'),sub('模型只拍一个连续双人镜头。交接特写和接方回应由同一条原片取景，保持帧序和原声。先检查未经剪辑的母镜。'),
+     body.append(card(el('h2','一条母镜，三个取景'),sub('仅传首帧，不强拉尾图。模型只拍一个连续双人镜头。交接特写和接方回应由同一条原片取景，保持帧序和原声。先检查未经剪辑的母镜。'),
        group('two',select('演员与场次',options.map(x=>({key:x.id,label:'镜 '+x.number+' · '+x.cast.join(' / ')+' · '+x.scene})),t.id,v=>{masterForm={id:v};change()}),
          select('身份与机位参考',sources,f.source,v=>{f.source=v;f.atMs=350;change()})),preview,
        group('two',select('交接方向',t.cast.map((x,i)=>({key:i,label:x+' → '+t.cast[1-i]})),sender,v=>{f.sender=+v;delete f.sendHand;delete f.takeHand;change()}),
@@ -354,25 +364,30 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
          select('接方 · 本人用手',hands,f.takeHand||(sender?'右手':'左手'),v=>{f.takeHand=v;clear()})),
        field('交接物品',f.prop,v=>{f.prop=v;clear()}),field('交接动作与接方回应动机',f.goal,v=>{f.goal=v;clear()},2),
        group('cols',...['text','image','video'].map((k,i)=>model(k,['textModelId','imageModelKey','videoModelKey'][i],clear))),
-       button('预览首尾参考用量',async()=>{
+       button('预览首帧参考用量',async()=>{
          clear();
          const a=await api('pipelineMasterPreview',{shotId:t.id,source:f.source,atMs:Number(f.atMs||0),sender,seconds:f.seconds||10,
            sendHand:f.sendHand,takeHand:f.takeHand,prop:f.prop,goal:f.goal,textModelId:choice.textModelId,imageModelKey:choice.imageModelKey,videoModelKey:choice.videoModelKey});
          quote.append(card(el('b','第一步 · 文本 1 次、图片最多 '+a.images+' 张、视频 0 段'),sub(a.source+' · '+a.axis),small(a.models.join(' / ')),
-           sub('发送本场 '+a.units+' 段原文依据、造型和所选参考。首尾不一致即暂停，不自动重试。'),
+           sub('发送本场 '+a.units+' 段原文依据、造型和所选参考。首帧不合格即暂停，不自动重试。'),
            button('确认付费制作参考',async()=>{
              if(!confirm('只提交文本及最多 '+a.images+' 张图片，继续吗？'))return;
              const x=await api('pipelineMasterKeys',{token:a.token,confirm:true,acceptBudget:true});await reloadMaster(x.id);
            },'primary')));
        },'primary',data.busy),quote));
      let active=false;
-     const phase={writing:'编排中',drawing:'制作参考中',anchors:'请核对首尾',submitting:'提交中',waiting:'生成中',downloading:'取回母镜中',checking:'本机检查中',hold:'已暂停',blocked:'已拦截 · 仅供核查',candidate:'候选待复看'};
+     const phase={writing:'编排中',drawing:'制作参考中',anchors:'请核对参考和时序',submitting:'提交中',waiting:'生成中',downloading:'取回母镜中',checking:'本机检查中',hold:'已暂停',blocked:'已拦截 · 仅供核查',candidate:'候选待复看'};
      for(const r of [...data.masters||[]].reverse()){
        const id=r.id,tile=card(el('b','镜 '+r.anchor+' · '+r.source+' · '+(phase[r.status]||r.status)),sub(r.axis||'正在准备首尾约束'));
        tile.dataset.master=id;
        if(r.start){
          const pair=group('two',group('',small('起点'),image(r.start)));
          if(r.end)pair.append(group('',small('落点'),image(r.end)));tile.append(pair);
+       }
+       if(r.clock){
+         const a=r.clock;
+         tile.append(sub('松手 '+a.release+' → 减速 '+a.brake+' → 腕落桌沿 '+a.settle+' ms'),
+           sub((a.measured?'干声计时':'按字数估时')+' · 发音 '+a.on+'–'+a.off+' ms · 话毕留白 '+a.quiet+' ms'));
        }
        if(r.line)tile.append(el('p',r.speaker+'：'+r.line));
        const notices=[...new Set([r.reason,...(r.checks?.reasons||[])].filter(Boolean))];
@@ -381,7 +396,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
          const target=group('');
          tile.append(button('预览母镜用量',async()=>{
            const x=await api('pipelineMasterVideoPreview',{id});
-           target.replaceChildren(card(el('b','第二步 · '+x.model+' · 1 段 '+x.seconds+' 秒 720P'),sub('发送以上两张参考和原生对白指令，不追加任务。'),
+           target.replaceChildren(card(el('b','第二步 · '+x.model+' · 1 段 '+x.seconds+' 秒 720P'),sub(x.mode==='first'?'只发首图和原生对白指令，不发送干声或尾图。':'历史双锚：发送两张参考和原生对白指令。'),
              button('已核对两人、用手及机位，确认付费拍摄',async()=>{
                if(!confirm('仅提交这一条母镜，可能消耗额度。确认？'))return;
                await api('pipelineMasterGenerate',{id,token:x.token,confirm:true,reviewed:true,acceptBudget:true});await reloadMaster(id);
@@ -392,10 +407,16 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        },'',data.busy));
        else if(!['hold','blocked','candidate'].includes(r.status))active=true;
        if(r.master){
-         const lip=r.lip?.lines?.[0],off=lip?.offset;
+         const lip=r.lip?.lines?.[0],off=r.analysis?r.analysis.sync?.offset:lip?.offset;
          tile.append(el('h3','未剪母镜'),player(r.master),sub(integrityText(r.scan)),small('低变化 '+(r.quality?.lowPct??'—')+'% · 口型估计 '+
            (Number.isFinite(off)?(off<0?'提前 ':'滞后 ')+Math.abs(off)+' ms':'待核对')+' · 外观筛查不能代替人工复看'),
            button('本机复检母镜',async()=>{await api('pipelineMasterInspect',{id,confirm:true});await reloadMaster(id)},'',data.busy));
+         tile.append(sub(settleText(r.analysis)));
+         if(r.canFix)tile.append(button('本机校正匹配干声',async()=>{
+           if(!confirm('只移动与原声匹配的对白干声，保留原片，生成后独立复测？'))return;
+           await api('pipelineMasterCorrect',{id,confirm:true});await reloadMaster(id);
+         },'',data.busy));
+         if(r.fix)tile.append(player(r.fix.url),sub(patchText(r.fix.report)));
          for(const e of r.scan?.look?.events||[])tile.append(el('p',(e.from/1000).toFixed(2)+'–'+(e.to/1000).toFixed(2)+' 秒 · '+e.reason,'warn'));
          if(r.canCompare){
            const fields={},configure=(title,key)=>field(title,'',v=>{if(v.trim())fields[key]=Number(v);else delete fields[key]});
@@ -408,7 +429,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
            },'',data.busy));
          }
        }
-       for(const c of [...r.candidates].reverse())tile.append(el('h3','取景对照 · 非正式片'),player(c.url),
+       for(const c of [...r.candidates].reverse())tile.append(el('h3','取景对照 · 非正式片'),player(c.url),sub(settleText(c.review)),
          sub(c.frames+' 帧 · 切点 '+c.ranges.slice(1).map(x=>x.from).join(' / ')+' · '+(c.audioIdentical?'原声不变':'请复听')),
          el('p',(c.findings||[]).join('；'),'warn'));
        body.append(tile);
@@ -508,7 +529,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
      const updateDuration=()=>{const frames=editRows.reduce((t,y)=>t+(y.skip?0:y.out-y.in),0);
        busyText='试剪 '+titleClock(frames)+'  /  底片 '+stamp(src.seconds)+' · 30fps · 不改选用';footer.textContent=busyText};
      updateDuration();
-     body.append(row(small(rows.filter(y=>y.reset).length+' 处疑似重复起势 · '+rows.filter(y=>y.changes.length).length+' 镜有突变 · '+rows.filter(y=>y.sync?.eligible).length+' 处建议移轨'),
+     body.append(row(small(rows.filter(y=>y.reset).length+' 处疑似重复起势 · '+rows.filter(y=>y.changes.length).length+' 镜有突变 · '+rows.filter(y=>y.sync?.eligible).length+' 处可核对独立干声'),
        button(onlyFlags?'显示所有镜头':'只看有提示',()=>{onlyFlags=!onlyFlags;jump(cutPos)}),
        button('重置为完整底片',()=>{editRows=rows.map(t=>({number:t.number,in:0,out:t.seconds*30,shiftMs:0}));jump(0)}),
        button('恢复建议剪点',()=>{editRows=structuredClone(timeline.proposal);jump(0)})));
@@ -524,7 +545,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
      const note=card(el('div','镜 '+r.number+' · '+r.kind+' · '+s.scene,'kicker'),item,controls,el('p',r.warnings.join('；'),'warn'));
      if(info){
        note.append(el('p',s.speaker+'　'+s.line),sub('可见 '+Math.round(info.coverage*100)+'%　·　'+(info.offset==null?'无可靠时差':'嘴部相对声音 '+info.offset+' ms')+'　·　建议移轨 '+info.recommendedMs+' ms'),
-         el('p',info.reasons.join('；'),'warn'),small('声能只用于保护可能的发音，不是转写。正数延后声音，负数提前；移动的是本镜混合音轨。'));
+         el('p',info.reasons.join('；'),'warn'),small('声能只用于保护可能的发音，不是转写。正数延后声音，负数提前；混合音轨不移位。请到 04 用同句独立干声校准。'));
      }
      const fieldN=(label,obj,k,def)=>field(label,obj[k]??def,v=>{obj[k]=v.trim()?Number(v):def;updateDuration()});
      const rule=(name,obj,k,rerender=false)=>{
@@ -537,13 +558,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        group('two',fieldN('中心 X（0–1）',c,'cx',.5),fieldN('中心 Y（0–1）',c,'cy',.5)));
      if(!info)ranges.append(rule('略去本镜，允许作为同场反应画面',c,'skip',true));
      if(info){
-       ranges.append(fieldN('本镜声音移轨（±300 ms）',c,'shiftMs',0),rule('手动试偏移，保留原版和全部告警',c,'manual'),
-         rule('已复听计划外声能与入出点',c,'reviewExtra'),
-         button('只试听这一镜',async()=>{
-           if(!c.manual||!c.shiftMs)throw Error('请填写非零时差，并确认仅作试听');
-           await localWork('pipelineAudition',{source,number:r.number,key:timeline.key,shiftMs:c.shiftMs,confirm:true,screenOnly:true});
-           await fresh();jump(cutPos);
-         }));
+       ranges.append(rule('已复听计划外声能与入出点',c,'reviewExtra'));
        const usable=rows.filter((z,i)=>!z.spoken&&z.sceneNo===r.sceneNo&&editRows[i].skip);
        if(usable.length){
          ranges.append(select('尾段切至同场反应，保留本镜声音',[{key:'0',label:'不切出'},...usable.map(z=>({key:z.number,label:'第 '+z.number+' 镜'}))],
@@ -682,6 +697,12 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        }
        if(t.state==='ready')j.append(sub(integrityText(t.integrity)),button('本机复检角色与切点',async()=>{
          await api('motionIntegrity',{confirm:true,jobId:t.id});await refresh();
+       },'',data.busy));
+       if(t.integrity?.analysis)j.append(sub(settleText(t.integrity.analysis)));
+       if(t.correction)j.append(sub(patchText(t.correction)));
+       if(t.canCorrect)j.append(button('仅校正对白干声',async()=>{
+         if(!confirm('本机校正并复测？声轨不匹配时停止，原版和选用不变。'))return;
+         await api('motionCorrect',{jobId:t.id,token:t.integrity.token,confirm:true});await refresh();
        },'',data.busy));
        if(usable(t))j.append(button(pick(x)===t?'✓ 试映使用此版':'仅加入试映',()=>{picks.set(shotId,t.id);show('produce')},pick(x)===t?'on':''));
        if(t.state==='ready'&&gate.level==='retake')j.append(button('准备说话人重拍',async()=>{

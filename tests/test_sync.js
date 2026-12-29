@@ -23,9 +23,9 @@ for(const value of [120,-160,0]){
   const src=Buffer.alloc(6000*48*4);
   for(let i=0;i<data.length;i++)for(const ch of [0,2,4,6])src.writeInt16LE(Math.round(data[i]*32000),i*8+ch);
   const edit={frames:180,events:[{at:0,frames:180,from:0,shiftMs:answer.recommendedMs}]};
-  const pcm=C.soundtrack(src,edit);
-  assert.equal(pcm.length,src.length);
-  const corrected=Float32Array.from(data,(_,i)=>pcm.readInt16LE(i*8)/32000);
+  if(value)assert.throws(()=>C.soundtrack(src,edit));
+  else assert.equal(C.soundtrack(src,edit).length,src.length);
+  const corrected=Float32Array.from(data,(_,i)=>data[i-answer.recommendedMs*24]||0);
   const after=A.analyze(probe,score,corrected);
   assert(after.offset!=null&&Math.abs(after.offset)<=20);
   console.log('PASS controlled input',value,'ms ->',answer.recommendedMs,'ms; measured residual',after.offset,'ms');
