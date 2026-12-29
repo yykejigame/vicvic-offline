@@ -4241,7 +4241,7 @@ function createServer(options) {
       const rel = p.startsWith('/media/') ? p.slice('/media/'.length) : p.slice('/m/'.length);
       const file = path.join(mediaDir, path.basename(rel));
       if (fs.existsSync(file)) {
-        if (/^(?:motion|episode-screen|episode-cut)-[a-zA-Z0-9-]+\.mp4$/.test(path.basename(file))) {
+        if (/^(?:motion|episode-screen|episode-cut|episode-edit)-[a-zA-Z0-9-]+\.mp4$/.test(path.basename(file))) {
           const size=fs.statSync(file).size;
           const range=req.headers.range;
           const m=range&&/^bytes=(\d*)-(\d*)$/.exec(range);

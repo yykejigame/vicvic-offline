@@ -31,7 +31,8 @@ func regions(_ buffer:CVPixelBuffer,_ transform:CGAffineTransform)->[[Double]]{
         .sorted{$0.boundingBox.width > $1.boundingBox.width}.prefix(4)
         .compactMap{lip($0,size)}.sorted{$0[0]<$1[0]}
 }
-guard CommandLine.arguments.count==2 else {exit(2)}
+let ranged=CommandLine.arguments.count==4
+guard ranged || CommandLine.arguments.count==2 else {exit(2)}
 let url=URL(fileURLWithPath:CommandLine.arguments[1])
 let asset=AVURLAsset(url:url,options:[AVURLAssetPreferPreciseDurationAndTimingKey:true])
 guard let track=try await asset.loadTracks(withMediaType:.video).first else {exit(3)}
@@ -39,20 +40,28 @@ let duration=try await asset.load(.duration)
 let fps=Double(try await track.load(.nominalFrameRate))
 let size=try await track.load(.naturalSize)
 let transform=try await track.load(.preferredTransform)
-guard duration.seconds>0 && duration.seconds<=32 && fps>=1 && fps<=120 && size.width<=4096 && size.height<=4096 && transform.isIdentity else {exit(4)}
+let begin=ranged ? Double(CommandLine.arguments[2]) ?? -1 : 0
+let length=ranged ? Double(CommandLine.arguments[3]) ?? -1 : duration.seconds
+guard duration.seconds.isFinite && duration.seconds<=601 && begin.isFinite && begin>=0 &&
+    length.isFinite && length>0 && length<=32 && begin+length<=duration.seconds+0.035 &&
+    fps.isFinite && fps>=1 && fps<=120 && size.width<=4096 && size.height<=4096 && transform.isIdentity else {exit(4)}
 let hasAudio=try await !asset.loadTracks(withMediaType:.audio).isEmpty
 let reader=try AVAssetReader(asset:asset)
+if ranged {
+    reader.timeRange=CMTimeRange(start:CMTime(seconds:begin,preferredTimescale:60000),
+                                 duration:CMTime(seconds:length,preferredTimescale:60000))
+}
 let output=AVAssetReaderTrackOutput(track:track,outputSettings:[kCVPixelBufferPixelFormatTypeKey as String:Int(kCVPixelFormatType_32BGRA)])
 output.alwaysCopiesSampleData=false
 guard reader.canAdd(output) else {exit(5)}
 reader.add(output)
 guard reader.startReading() else {exit(6)}
-let strideN=max(1,Int((fps/15).rounded()))
+let strideN=max(1,Int((fps/(ranged ? 30.0 : 15.0)).rounded()))
 var samples=[[String:Any]](),index=0
 while let sample=output.copyNextSampleBuffer(){
     if index % strideN==0, let buffer=CMSampleBufferGetImageBuffer(sample) {
-        let time=CMSampleBufferGetPresentationTimeStamp(sample).seconds
-        if time.isFinite {
+        let time=CMSampleBufferGetPresentationTimeStamp(sample).seconds-begin
+        if time.isFinite && time>=0 && time<length {
             let mouths=autoreleasepool{regions(buffer,transform)}
             samples.append(["ms":Int((time*1000).rounded()),"mouths":mouths])
         }
@@ -60,5 +69,5 @@ while let sample=output.copyNextSampleBuffer(){
     index += 1
 }
 guard reader.status == .completed && !samples.isEmpty else {exit(7)}
-let result:[String:Any]=["duration":round4(duration.seconds),"fps":round4(fps),"audio":hasAudio,"frames":index,"width":Int(size.width),"height":Int(size.height),"samples":samples]
+let result:[String:Any]=["duration":round4(length),"fps":round4(fps),"audio":hasAudio,"frames":index,"width":Int(size.width),"height":Int(size.height),"samples":samples]
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:result))

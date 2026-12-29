@@ -1,7 +1,7 @@
 'use strict';
 // An edition owns the scene cast. A take owns the visible subset and the one speaking cue.
 const {check,sha}=require('./motion-plan');
-const Board=require('./board');
+const Board=require('./board'),Sequence=require('./sequence');
 const D=require('./role-director');
 const {compose}=require('./direction');
 const fs=require('node:fs'),path=require('node:path');
@@ -109,9 +109,13 @@ function prepare(ctx,api,H,p,ep,v,s,b,model){
     }
   }
   if(reference)check(H.referenceMode(model)==='inline'&&reference.buffer.length<=12*1024*1024,'请选择可接收本地参考图的模型并控制图片大小');
+  const setup=Sequence.forShot(p,ep,s);
+  check(!setup?.flip||b.reblock===true,'前后镜人物换边，请先确认通过全景交代换位');
   const plan={projectId:p.id,episode:ep,shotId:s.id,actors,sceneCast:ids(x),coverage,speakerId:who?.slug||null,
+    setup:setup?.key,
     cue:sha([v.id,x]),source:sha([v.id,x,coverage,bindings]),sceneKey:x.scene,bindings};
   const prompt=['竖屏9:16，真人短剧单一镜头，不画参考板、分栏、倒影人物、字幕、文字、水印或多余人物。',v.style,x.scene,
+    setup?.continuity,setup?.flip?'先用固定全景交代人物换位。':single?'维持视线轴，不拍画外人。':setup?.axis,
     single?'只拍'+who.name+'一人，其他角色全在画外。对话正反打，眼平胸上近景，头顶有余量，面部占画面高度约四成，双唇放松微闭、下巴完整入画。头正面偏转不超过15度，眼神朝画外'+eyeline+'，不直视镜头。双手与道具在锁骨以下，脸前无遮挡。':x.start,
     ...actors.map(a=>a.start.side+'侧'+a.name+'：'+a.look),
     b.useLibrary?'从左至右每列对应一位演员，上排脸、下排衣装体态。严格按各自身份拍真人现场。':
@@ -129,6 +133,8 @@ function timing(s,b,ms){
 }
 function draft(p,ep,v,s,b,frame){
   const x=s.beat,n=s.durationSec,voice=speaker(v,x),solo=frame.plan.coverage==='speaker';
+  const sequence=Sequence.forShot(p,ep,s);
+  check(!frame.plan.setup||frame.plan.setup===sequence?.key,'场面调度已改动，请重新核对首帧');
   check(fits(v,x,frame.plan),'镜头与角色绑定已变化');
   const take=b.takeId&&(p.speechStudio?.takes||[]).find(t=>t.id===b.takeId&&t.kind==='voice'&&t.actor===voice?.slug&&t.text===x.line);
   check(!b.takeId||take,'计时干声不属于说话人或台词已修改');
@@ -146,9 +152,9 @@ function draft(p,ep,v,s,b,frame){
     '接续表演：'+x.action+'，动作落点：'+x.end+'。'+cast+'不要保留静帧。'
   ]:['从首帧立即启动：'+x.action,'推进动作的中间过程，保持重心变化和真实接触，不重复起手。','自然收势：'+x.end+'，保持画内余势。'];
   return {first:frame.id,modelKey:b.videoModelKey||v.keys.videoModelKey,mode:'first',seconds:n,resolution:'720P',
-    camera:voice?'dialogue':'track',acting:'natural',speech,
+    camera:sequence?.camera||(voice?'dialogue':'observe'),acting:'natural',speech,
     ambient:(v.style+'。自然现场环境声，无配乐、字幕、额外人声。').slice(0,246),
-    bridge:(cast+'场次：'+x.scene+'。保持原景别、发型、光向和衣装，动作在本镜结束，不突然切镜。').slice(0,244),
+    bridge:(cast+'场次：'+x.scene+'。'+(sequence?.continuity||'')+'保持光向、衣装、人物身份和持物手，镜内不切镜不自行重构图。').slice(0,244),
     beats:[{start:0,end:first,action:move[0]},{start:first,end:last,action:move[1]},{start:last,end:n,action:move[2]}]};
 }
 module.exports={fits,findActor,prepare,draft,timing,speaker};

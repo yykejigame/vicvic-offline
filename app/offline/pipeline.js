@@ -13,7 +13,9 @@ function create(api,H){
   const owner=(p,ep)=>sha([Scope.boot,scope().w,scope().active?.epoch,p.id,ep]);
   const text=p=>Book.source(p,null).text;
   const media=(ctx,v)=>v?ctx.baseUrl+new URL(v).pathname:'';
-  const occupied=p=>p.generating||live.has(p.id)||H.busy(p)||[p.studio?.plan,p.studio?.book].some(x=>['running','cancelling'].includes(x?.state));
+  const occupied=p=>p.generating||live.has(p.id)||lab.busy(p)||H.busy(p)||[p.studio?.plan,p.studio?.book].some(x=>['running','cancelling'].includes(x?.state));
+  const lab=require('./scene-lab').create(api,{...H,media,models,occupied});
+  const cutDesk=require('./local-conform').create(api,{progress,live,save:(ctx,p)=>save(ctx,p)});
   function models(ctx,cfg,p,b){
     const options=api.getDramaModelOptions(cfg),prefs=api.getDramaPrefs(ctx.db,cfg);
     const which=(type,key,id='key')=>{
@@ -76,6 +78,7 @@ function create(api,H){
     if(draft&&draft.ep!==ep)result.otherDraft=draft.ep;
     if(episode){
       const available=H.motion.inventory(p,ep);
+      const sequence=require('./sequence').board(shots(p,ep));
       result.locked=episode;
       result.tasks=shots(p,ep).map(s=>{
         const frames=available.filter(x=>x.shotId===s.id&&Perform.fits(episode,s.beat,x.plan));
@@ -90,11 +93,14 @@ function create(api,H){
         const speaker=Perform.speaker(episode,s.beat);
         const voices=(p.speechStudio?.takes||[]).filter(t=>t.kind==='voice'&&speaker&&t.actor===speaker.slug&&t.text===s.beat.line)
           .map(t=>({id:t.id,label:t.voice+' v'+t.version+' · '+t.duration+'ms'}));
-        return {id:s.id,...s.beat,voices,frames:frames.map(f=>({id:f.id,url:media(ctx,f.value.url),kind:f.kind,coverage:f.plan?.coverage||'ensemble',links:f.plan?.bindings?.length||0})),
+        return {id:s.id,...s.beat,sequence:sequence[s.index-1],voices,frames:frames.map(f=>({id:f.id,url:media(ctx,f.value.url),kind:f.kind,coverage:f.plan?.coverage||'ensemble',links:f.plan?.bindings?.length||0})),
           takes,job:takes.find(j=>j.selected)||takes.at(-1)};
       });
       result.qa=QA.summary(result.tasks);
+      result.rehearsals=lab.state(ctx,p,ep);
       result.screening=progress.get(p.id)||null;
+      result.audit=cutDesk.fetchAudit(p,ep);
+      result.edits=(lib.edits||[]).filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
       result.screenings=(lib.screenings||[]).filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
       result.cuts=lib.cuts.filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
     }
@@ -187,6 +193,15 @@ function create(api,H){
     check(p.pipeline&&!scope().foreign,'请先在对话中继续本制作版');
     const lib=p.pipeline;
     check(lib.source===sha(text(p)),'原文已变化，请建立独立制作版');
+    if(['pipelineAnalyze','pipelineConform','pipelineAudition'].includes(act)){
+      check(!occupied(p),'请等待本项目当前任务结束');
+      return cutDesk.endpoint(ctx,p,current(p,ep),ep,b);
+    }
+    if(act==='pipelineLabState')return lab.state(ctx,p,ep);
+    if(['pipelineLabPreview','pipelineLabStart','pipelineLabAssemble'].includes(act)){
+      check(!occupied(p),'请等待本项目当前任务结束');
+      return lab.endpoint(ctx,cfg,p,current(p,ep),ep,b,owner(p,ep));
+    }
     if(act==='pipelineProgress')return progress.get(p.id)||{};
     if(act==='pipelineSample'){
       const {plan,m,args,digest}=design(ctx,cfg,p,b);
@@ -196,7 +211,7 @@ function create(api,H){
     }
     if(act==='pipelineFramePreview'){
       const a=frame(ctx,cfg,p,ep,b);
-      return {token:offer(p,ep,'首帧',{shotId:b.shotId,imageModelKey:b.imageModelKey,referenceId:b.referenceId,coverage:b.coverage,useLibrary:b.useLibrary===true},a.digest),
+      return {token:offer(p,ep,'首帧',{shotId:b.shotId,imageModelKey:b.imageModelKey,referenceId:b.referenceId,coverage:b.coverage,useLibrary:b.useLibrary===true,reblock:b.reblock===true},a.digest),
         needsCheck:lib.attempts.findLast(x=>x.digest===a.digest&&x.kind==='首帧'&&x.ep===ep)?.state==='hold',
         prompt:a.prompt,model:a.model.model,ref:media(ctx,a.source?.url),shotId:b.shotId,
         coverage:a.plan.coverage,refs:a.sources.map(x=>media(ctx,x.url)),visible:a.plan.actors.length};
@@ -280,6 +295,15 @@ function create(api,H){
     throw Error('未知小说制作操作');
   }
   function chat(p,t){
+    if(p?.pipeline&&t.length<150&&/运镜|镜头乱|分镜乱|连戏|跳轴|镜头衔接|口型同步|三镜|试剪/.test(t)){
+      const ep=scope().ep,v=current(p,ep);
+      if(!v)return '先选择章节、编排并核对镜表，再用「连戏与校准」试拍一个连续场次。未调用模型。';
+      const rules=require('./sequence').board(shots(p,ep)),a=cutDesk.fetchAudit(p,ep);
+      const focus=rules.filter(r=>r.warnings.length).map(r=>r.number);
+      return p.title+' · 第 '+ep+' 集，'+rules.length+' 镜。'+(focus.length?'先看镜 '+focus.join('、')+' 的场记提示。':'')+
+        (a?'检测到 '+a.rows.filter(r=>r.reset).length+' 处疑似重复起势；'+a.rows.filter(r=>r.sync?.eligible).length+' 处有稳定的移轨建议。':'')+
+        '到「小说流水线 → 连戏与校准」检查相邻镜头、试剪或预览三镜预算。本次未更改选用或发起付费。';
+    }
     if(p?.pipeline&&t.length<120&&/口型|嘴形|嘴型|重拍|复听|审片|试映|镜头体检/.test(t)){
       const ep=scope().ep,v=current(p,ep);
       if(v){
@@ -315,6 +339,6 @@ function create(api,H){
     const progress=v?'第 '+v.ep+' 集已编排 '+v.count+' 镜 / '+v.total+' 秒。':p.pipeline?.draft?'有待核对的分镜草稿。':'';
     return '《'+p.title+'》· '+ch.filter(x=>!x.front).length+' 个正文单元。'+progress+'请打开短剧上方「小说流水线」'+(p.pipeline?'选章，预览 5 秒钩子和 3/5 分钟节奏。':'建立独立制作版。')+'本次没有发起生成。';
   }
-  return {endpoint,chat,busy:p=>live.has(p?.id)};
+  return {endpoint,chat,busy:p=>live.has(p?.id)||lab.busy(p)};
 }
 module.exports={create};

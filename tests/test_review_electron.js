@@ -58,6 +58,19 @@ async function ui(){
     await panel.locator('.comparison').screenshot({path:'review-compare.png'});
     await panel.locator('.checkrow input').check();await choose.click();
     await panel.getByText(/已审视频 1\/23/).waitFor();
+    await panel.getByRole('button',{name:/05.*连戏与校准/}).click();
+    const shots=panel.getByRole('button',{name:'用这场试拍',exact:true});
+    assert.equal(await shots.count(),23);
+    await shots.first().click();
+    await panel.getByText('一件事，三个连续镜头',{exact:true}).waitFor();
+    await panel.getByRole('button',{name:'预览三镜调用量'}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:'确认付费试拍'}).count(),0);
+    await panel.locator('dialog').screenshot({path:'scene-desktop.png'});
+    await page.setViewportSize({width:390,height:844});
+    assert(await panel.locator('section').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    await panel.locator('dialog').screenshot({path:'scene-mobile.png'});
+    await panel.getByRole('button',{name:'口型与剪辑',exact:true}).click();
+    await panel.getByText(/先做一版本地试映/).waitFor();
     assert.equal(errors.length,0);
     console.log('PASS Electron: original + candidate, isolated review, warning consent, approved count, retake preview, width 390, no paid calls');
   }finally{await browser.close()}
