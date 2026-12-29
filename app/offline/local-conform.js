@@ -42,9 +42,16 @@ async function scan(file,bound,progress,bin){
  const {stdout}=await exec(tool(),['-v','error','-threads','2','-nostdin','-i',file,'-an','-vf','fps=5,scale=54:96:flags=area,format=gray','-f','rawvideo','pipe:1'],
    {...options,maxBuffer:12*1024*1024,encoding:'buffer'});
  const features=Sequence.inspect(stdout,rows);
+ // The quarter-second motion metric and the 5 Hz drift metric can both miss a
+ // cut during a spoken word. Check the delivered frame order as well.
+ const precise=await require('./cut-inspector').scan(file,rows.slice(1).map(r=>frame(r.at)));
  for(const [i,r] of rows.entries()){
    progress(i+1,rows.length);
    Object.assign(r,features[i]);
+   r.internal=precise.extra.filter(n=>n>frame(r.at)&&n<frame(r.at+r.seconds)).map(n=>n-frame(r.at));
+   if(r.internal.length)r.warnings.push('逐帧检测：计划外切点在本镜第 '+r.internal.join('、')+' 帧，先核对再用');
+   r.cutAcrossSpeech=r.internal.some(f=>r.timing.some(([a,b])=>a<=ms(f)&&ms(f)<b));
+   if(r.cutAcrossSpeech)r.warnings.push('突变穿过台词，不建议自动截短，优先只返工这镜');
    if(r.reset)r.warnings.push('首帧接近第 '+r.reset+' 镜的起势，请检查重复站位');
    if(r.changes.length)r.warnings.push('镜内突变：'+r.changes.map(t=>t/1000+'s').join('、'));
    if(i&&r.camera==='track'&&rows[i-1].camera==='track')r.warnings.push('连续移动机位，建议在动作落点切回固定景别');
@@ -55,7 +62,7 @@ async function scan(file,bound,progress,bin){
      if(r.sync.unplanned)r.warnings.push('计划外检测到明显声能，试听后再剪');
    }
  }
- return {key,source:src.digest,hash:src.outputHash,ep:src.ep,rows,at:Date.now()};
+ return {key,source:src.digest,hash:src.outputHash,ep:src.ep,rows,precise,at:Date.now()};
 }
 function protect(r){
  const windows=[...r.timing,...(r.sync?.activity||[])];
@@ -126,8 +133,11 @@ function soundtrack(pcm,edit){
  const out=Buffer.alloc(edit.frames*BPF);
  for(const s of edit.events){
    const len=s.frames*SPF,k=s.shiftMs*48;
-   const count=len-Math.abs(k),src=s.from*SPF+Math.max(0,-k),dst=s.at*SPF+Math.max(0,k);
-   check(src>=0&&count>0&&src+count<=pcm.length/4,'声轨长度不够');
+   const before=edit.exact&&s.number===3?(edit.prelap||0)*SPF:0;
+   const origin=Math.round((edit.audioOrigin||0)*48000);
+   const required=len-Math.abs(k)+before,src=s.from*SPF+Math.max(0,-k)+origin-before,dst=s.at*SPF+Math.max(0,k)-before;
+   const count=Math.min(required,pcm.length/4-src);
+   check(src>=0&&dst>=0&&count>768&&(count===required||edit.exact&&required-count<=SPF),'声轨长度不够');
    pcm.copy(out,dst*4,src*4,(src+count)*4);
    // The absolute timeline stays sample-accurate; use very short cosine fades only at cuts.
    const fade=384;
@@ -160,9 +170,9 @@ async function render(file,bound,edit,progress,bin){
      const w=2*Math.floor(360/r.zoom),h=2*Math.floor(640/r.zoom);
      const x=2*Math.floor(Math.min(720-w,Math.max(0,720*r.cx-w/2))/2);
      const y=2*Math.floor(Math.min(1280-h,Math.max(0,1280*r.cy-h/2))/2);
-     const filter='setpts=PTS-STARTPTS,crop='+[w,h,x,y].join(':')+',scale=720:1280:flags=lanczos,setsar=1';
+     const filter=(edit.exact?'trim=start_frame='+r.from+':end_frame='+r.to+',':'')+'setpts=PTS-STARTPTS,crop='+[w,h,x,y].join(':')+',scale=720:1280:flags=lanczos,setsar=1';
      const name='clip'+i+'.mp4';
-     await exec(exe,['-v','error','-nostdin','-threads','2','-ss',String(r.from/FPS),'-i',file,'-map','0:v:0','-an',
+     await exec(exe,['-v','error','-nostdin','-threads','2',...(edit.exact?[]:['-ss',String(r.from/FPS)]),'-i',file,'-map','0:v:0','-an',
        '-vf',filter,'-frames:v',String(r.to-r.from),'-fps_mode','passthrough','-c:v','libx264','-preset','veryfast','-crf','16',
        '-threads','2','-pix_fmt','yuv420p','-video_track_timescale','90000',name],opt);
      const {video}=await probe(path.join(tmp,name));
@@ -170,7 +180,7 @@ async function render(file,bound,edit,progress,bin){
      list.push('file '+name+'\nduration '+((r.to-r.from)/FPS).toFixed(8));
    }
    const samples=bound.src.seconds*48000;
-   const {stdout}=await exec(exe,['-v','error','-nostdin','-i',file,'-map','0:a:0','-vn','-af','aresample=48000:first_pts=0','-ar','48000','-ac','2','-t',String(bound.src.seconds),'-f','s16le','pipe:1'],
+   const {stdout}=await exec(exe,['-v','error','-nostdin','-i',file,'-map','0:a:0','-vn','-af','aresample=48000:first_pts=0','-ar','48000','-ac','2','-t',String(bound.src.seconds+(edit.audioOrigin||0)),'-f','s16le','pipe:1'],
      {...opt,encoding:'buffer',maxBuffer:(samples+48000)*4});
    fs.writeFileSync(path.join(tmp,'audio.pcm'),soundtrack(stdout,edit));
    fs.writeFileSync(path.join(tmp,'reel.txt'),list.join('\n')+'\n');
@@ -187,7 +197,7 @@ async function render(file,bound,edit,progress,bin){
      residuals.push({number:r.number,offset:measurement.offset,coverage:measurement.coverage,manual:r.manual});
      if(!r.manual)check(measurement.offset!=null&&Math.abs(measurement.offset)<Math.abs(r.shiftMs),'复测没有足够证据确认时差缩小，请保留原声');
    }
-   return {bytes:fs.readFileSync(out),residuals,srt:subtitles(edit,bound.jobs)};
+   return {bytes:fs.readFileSync(out),residuals,srt:edit.exact?'':subtitles(edit,bound.jobs)};
  }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 }
 function create(api,H){

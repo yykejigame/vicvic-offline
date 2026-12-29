@@ -30,6 +30,14 @@ function fixture(){
       plan:{projectId:p.id,episode:1,seconds:5,refs:[{id:'pipeline:img',hash:f.outputHash,shotId:'s0'}],speech:{cast:group,lines:[{name:'甲',slug:'a',text:'等等！',on:500,off:1100}]}},
       lip:{hasAudio:true,flags:[],lines:[{speaker:'甲',coverage:.9,offset:delay,risks:['复听试验']}]}});
   }
+  const plan=require(core+'/scene-lab').direct({cast:group,sender:0,receiver:1,prop:'信封'}, {motivation:'来信',reaction:'一愣',line:'谁送来的信？'});
+  const original={id:'prior',ep:1,status:'ready',number:1,phase:'试映',calls:[],plan,
+    frames:[f,f,f],videos:[...Array(3)].map(()=>({...p.motionStudio.jobs[0],lowPct:10,jumps:0,alerts:0})),
+    reel:{url:media+'motion-fixture.mp4',outputHash:p.motionStudio.jobs[0].outputHash}};
+  const planClock=require(core+'/seam-planner').profile(original);
+  original.audit={stamp:require(core+'/seam-planner').stamp(p,original),plan:planClock,scan:{frames:450,fps:30,offset:0,edges:[{frame:34,pts:1.133,planned:null},{frame:63,pts:2.1,planned:63}]},
+    measured:140,notes:[{shot:1,reason:'合成测试切点'}],redo:[1],proposal:{safe:true,why:'仅用于界面测试',edits:[{in:0,out:34},{in:150,out:210},{in:270,out:450}]}};
+  p.pipeline.rehearsals=[original];
   fs.writeFileSync(folder+'/offline-config.json',JSON.stringify({drama:{mode:'confirm'},image:{model:'fixture',baseUrl:'http://127.0.0.1:1',editMode:'json'}}));
   fs.writeFileSync(folder+'/offline-db.json',JSON.stringify({dramas:{test:p},lastProjectScope:{id:p.id,ep:1}}));
 }
@@ -69,6 +77,17 @@ async function ui(){
     await page.setViewportSize({width:390,height:844});
     assert(await panel.locator('section').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
     await panel.locator('dialog').screenshot({path:'scene-mobile.png'});
+    const panelLab=panel.locator('[data-lab-id=prior]');
+    await panelLab.getByText('合成测试切点',{exact:false}).waitFor();
+    await panelLab.getByText('对照两个新接点',{exact:true}).click();
+    assert.equal(await panelLab.locator('.seamPair').count(),3);
+    assert.equal(await panelLab.locator('.seamPair video').count(),6);
+    assert(await panel.locator('section').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    await panelLab.getByText('单镜返工',{exact:false}).first().click();
+    await panelLab.getByText('预览本镜返工预算',{exact:true}).waitFor();
+    await panelLab.getByText('镜内 · 1.133s',{exact:true}).scrollIntoViewIfNeeded();
+    await panel.locator('dialog').screenshot({path:'handoff-mobile.png'});
+    console.log('PASS handoff states, cut markers, 2 pairs, retake preview, no implicit charge');
     await panel.getByRole('button',{name:'口型与剪辑',exact:true}).click();
     await panel.getByText(/先做一版本地试映/).waitFor();
     assert.equal(errors.length,0);

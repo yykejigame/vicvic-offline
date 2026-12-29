@@ -90,6 +90,58 @@ guard sec.isFinite && sec>0.2 && sec<=65 && fps.isFinite && fps>0 else{exit(4)}
 let dimensions=try await track.load(.naturalSize)
 let transform=try await track.load(.preferredTransform)
 let size=dimensions.applying(transform)
+// For handoff review keep only anonymous aggregate evidence, not landmarks.
+// Separation is a framing cue, never proof that either person owns a prop.
+if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--handoff" {
+    guard sec<=19 && transform.isIdentity && fps<=60 && size.width<=1920 && size.height<=2560 else {exit(6)}
+    let reader=try AVAssetReader(asset:video)
+    let output=AVAssetReaderTrackOutput(track:track,outputSettings:[kCVPixelBufferPixelFormatTypeKey as String:Int(kCVPixelFormatType_32BGRA)])
+    output.alwaysCopiesSampleData=false
+    guard reader.canAdd(output) else {exit(7)}
+    reader.add(output)
+    guard reader.startReading() else {exit(8)}
+    let every=max(1,Int((fps/10).rounded()))
+    var rows=[[String:Double]](),n=0
+    while let sample=output.copyNextSampleBuffer(){
+        defer { n += 1 }
+        if n % every != 0 {continue}
+        guard let pixel=CMSampleBufferGetImageBuffer(sample) else {continue}
+        autoreleasepool {
+            let hands=VNDetectHumanHandPoseRequest(),faces=VNDetectFaceRectanglesRequest()
+            hands.maximumHandCount=4
+            let handler=VNImageRequestHandler(cvPixelBuffer:pixel,orientation:.up,options:[:])
+            var metrics=[String:Double](dictionaryLiteral:("frame",Double(n)))
+            if (try? handler.perform([faces])) != nil{
+                let visible=(faces.results ?? []).filter{$0.confidence>0.45 && $0.boundingBox.width>0.04}
+                metrics["faces"]=Double(visible.count)
+                if let biggest=visible.map({$0.boundingBox.height}).max(){metrics["scale"]=rounded(Double(biggest)*100)}
+            }
+            if (try? handler.perform([hands])) != nil {
+                let tips=[[CGPoint]]((hands.results ?? []).compactMap { h -> [CGPoint]? in
+                    guard let points=try? h.recognizedPoints(.all) else{return nil}
+                    let names:[VNHumanHandPoseObservation.JointName]=[.thumbTip,.indexTip,.middleTip,.ringTip,.littleTip]
+                    let pts=names.compactMap{j -> CGPoint? in
+                        guard let p=points[j],p.confidence>0.38 else{return nil}
+                        return CGPoint(x:p.location.x,y:p.location.y*size.height/size.width)
+                    }
+                    return pts.count>=2 ? pts:nil
+                })
+                metrics["hands"]=Double(tips.count)
+                if tips.count>=2 {
+                    var minGap=Double.infinity
+                    for i in 0..<(tips.count-1){for j in (i+1)..<tips.count{
+                        for a in tips[i]{for b in tips[j]{minGap=min(minGap,Double(hypot(a.x-b.x,a.y-b.y)))}}
+                    }}
+                    if minGap.isFinite{metrics["gap"]=rounded(minGap*100)}
+                }
+            }
+            rows.append(metrics)
+        }
+    }
+    guard reader.status == .completed && !rows.isEmpty else{exit(9)}
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:rows))
+    exit(0)
+}
 let decoder=AVAssetImageGenerator(asset:video)
 decoder.appliesPreferredTrackTransform=true
 decoder.maximumSize=CGSize(width:608,height:608)

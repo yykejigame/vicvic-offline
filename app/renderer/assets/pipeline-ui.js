@@ -11,6 +11,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
 .mini{max-width:125px;max-height:160px;border-radius:8px;object-fit:contain}video{display:block;margin:12px 0;max-height:40vh;max-width:100%;border-radius:10px;background:#17151f}.msg{padding:9px 23px;color:var(--warn);background:var(--panel);white-space:pre-wrap}.msg:empty{display:none}.shot{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}.shot small{font-variant-numeric:tabular-nums;min-width:90px}
 .proofHead{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}.stat{font-size:13px;font-weight:600;padding:5px 10px;background:var(--accent);color:var(--brand);border-radius:8px}.stat.urgent{color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--panel))}.production{margin-top:12px;align-items:start}.production aside{position:sticky;top:0}.production aside button{display:grid;grid-template-columns:1fr auto;gap:3px}.production aside small{grid-column:1 / -1}.comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px}.comparison video{max-height:35vh;margin:10px auto}.comparison article{min-width:0}.checkrow{display:flex;align-items:center;gap:8px;margin:12px 0}.checkrow input{width:16px;flex:0 0 16px}.export{margin-top:15px}.export details{margin:10px 0}.export a{color:var(--brand)}.export button,.comparison button{margin:4px 0}
 @media(max-width:760px){.production aside{position:static}.comparison{grid-template-columns:1fr}header,section,nav,footer{padding:10px 13px}.cols,.two,.production{grid-template-columns:minmax(0,1fr)}.production aside{display:flex;overflow:auto}.production aside button{min-width:130px}nav{gap:3px}nav button{padding:5px}article{padding:11px}header b{font-size:15px}}
+.handoffRail,.edgeButtons{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:12px 0}.handoffRail span{font-size:13px;background:var(--paper);border:1px solid var(--line);border-radius:7px;padding:6px 9px}.handoffRail .touch{background:var(--accent);color:var(--brand);font-weight:600}.seamPair{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));text-align:center;margin:16px 0}.seamPair video{margin:2px auto;width:100%;height:31vh;object-fit:contain}.edgeButtons .issue:not(.on){color:var(--warn)}.seamPair small{font-variant-numeric:tabular-nums}article[data-lab-id]{scroll-margin-top:12px}
 @media(prefers-color-scheme:dark){:host{--ink:#f4f1ff;--panel:#27242e;--line:#443f51;--soft:#b9b1ce;--paper:#191820;--brand:#a57aff;--accent:#3d2b59;--warn:#ffb278;--ok:#51dbb1}}
 `;
  const el=(tag,text,cls)=>{
@@ -188,6 +189,123 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
      }else if(subpage==='lab')labPage(tasks);
      else timelinePage(tasks);
    }
+   const contractNames=['递方持有','推近未交','双方接触','接方持稳','递方撤离','接方回应'];
+   const hands=['左手','右手'].map(label=>({key:label,label}));
+   function phaseRail(state){
+     const rail=group('handoffRail');
+     contractNames.forEach((n,i)=>rail.append(el('span',n,i===2||i===3?'touch':'')));
+     return group('',rail,small(state?.axis||'第一镜只推近；第二镜只完成一次交接；第三镜只拍接方回应。'));
+   }
+   function stillPair(src,scan,first,second,labels){
+     const pair=group('seamPair');
+     for(const [i,f] of [first,second].entries()){
+       const m=el('video');
+       m.muted=true;m.playsInline=true;m.preload='metadata';
+       m.onloadedmetadata=()=>{m.currentTime=Math.min(m.duration-.005,scan.offset+(f+.3)/scan.fps)};
+       m.src=src;
+       const when=(scan.offset+f/scan.fps).toFixed(3);
+       pair.append(group('',m,small(labels[i]+' · 帧 '+f+' · '+when+'s')));
+     }
+     return pair;
+   }
+   function jumpTile(id){
+     show('continuity');
+     requestAnimationFrame(()=>Array.from(box.querySelectorAll('[data-lab-id]')).find(n=>n.dataset.labId===id)?.scrollIntoView({block:'start'}));
+   }
+   function reviewCandidate(r,e){
+     const cardBox=el('details');cardBox.open=!e.review;
+     cardBox.append(el('summary','连戏候选 · '+e.seconds.toFixed(2)+' 秒 · '+(e.review?'已人工核对':e.perfectCount?'切点符合，待核对动作':'切点异常，需调整')));
+     cardBox.append(player(e.url),sub('计划两处接点，实测 '+e.scan.edges.length+' 处明显切点 · 声音预叠 '+e.prelap+' 帧 · 原片及正式选用均保留。'));
+     if(e.review||!e.perfectCount)return cardBox;
+     const proof={contacts:[-1,-1,-1,-1]};
+     const states=[{label:'待核对',key:-1},...contractNames.slice(0,5).map((label,key)=>({label,key}))];
+     e.scan.marks.forEach((f,i)=>{
+       cardBox.append(stillPair(e.url,e.scan,f-1,f,['镜 '+(i+1)+' 尾','镜 '+(i+2)+' 首']),
+         group('two',...['切前状态','切后状态'].map((title,j)=>select(title,states,-1,v=>{proof.contacts[i*2+j]=Number(v)}))));
+     });
+     for(const [k,label] of [['identity','人物、服装均一致'],['hand','两人没有换手，握法连续，只松手一次'],['axis','传递方向与机位侧一致'],['prop','同一物件，位置接续'],['speech','已复听整句及口型']]){
+       const n=el('label','','checkrow'),c=el('input');c.type='checkbox';c.onchange=()=>proof[k]=c.checked;n.append(c,el('span',label));cardBox.append(n);
+     }
+     cardBox.append(button('记录本候选验收',async()=>{
+       await api('pipelineLabReview',{...proof,id:r.id,rev:data.rev,digest:e.digest,stamp:r.audit.stamp,confirm:true});
+       await fresh();jumpTile(r.id);
+     },'',data.busy));
+     return cardBox;
+   }
+   function repairs(r){
+     const d=el('details'),quote=group('');
+     d.append(el('summary','单镜返工 · 先看调用量，不自动提交'));
+     const firstIssue=r.audit.scan.edges.find(x=>!x.planned)?.shot||r.audit.redo[0]||2;
+     const args={id:r.id,mode:'video',shot:firstIssue,prop:r.lock?.prop||''};
+     const fix=()=>['第一镜递方推近但不松手，接方双手暂不触物。','第二镜只看参与交接的两只手，接稳后只松开一次，不切镜。','第三镜固定胸上景别，不改变焦距，道具留在画外。'][args.shot-1];
+     args.note=fix();
+     const repairField=field('问题与修正要求',args.note,v=>{args.note=v;quote.replaceChildren()},2);
+     const clear=()=>quote.replaceChildren();
+     d.append(group('two',select('仅替换',r.rows.map(x=>({key:x.number,label:'镜 '+x.number+' · '+x.kind})),args.shot,v=>{args.shot=Number(v);args.note=fix();repairField.lastChild.value=args.note;clear()}),
+       select('素材策略',[{key:'video',label:'复用首帧，只重拍视频'},{key:'both',label:'重做这一镜的首帧和视频'}],args.mode,v=>{args.mode=v;clear()})));
+     if(!r.lock)d.append(field('旧试拍 · 请确认关键道具','',v=>{args.prop=v;clear()}));
+     d.append(repairField,button('预览本镜返工预算',async()=>{
+       const t=await api('pipelineLabRedoPreview',{...args,imageModelKey:choice.imageModelKey,videoModelKey:choice.videoModelKey});
+       const cost='仅镜 '+t.shot+'：文本 0、首帧 '+t.cap.images+'、视频 1 段 · '+t.cap.seconds+'s 720P';
+       quote.replaceChildren(card(el('b',cost),sub(t.axis),row(image(t.reference),small('沿用原角色、台词和参考，另外两镜复用并保留旧版。')),
+         sub([t.cap.images?t.models.image:'',t.models.video].filter(Boolean).join(' / ')),button('确认付费返工这一镜',async()=>{
+           if(!confirm(cost+'。向所选模型提交本镜参考、修正要求和本镜指令；不自动重试。'))return;
+           const next=await api('pipelineLabRedo',{token:t.token,confirm:true,acceptBudget:true});await fresh();jumpTile(next.id);
+         },'primary')));
+     },'',data.busy),quote);
+     return d;
+   }
+   function desk(r,tile){
+     const audit=r.audit;
+     if(!audit){
+       tile.append(button('逐帧检查四类接点风险 · 本地',async()=>{
+         await api('pipelineLabInspect',{id:r.id,confirm:true});await fresh();jumpTile(r.id);
+       },'primary',data.busy));
+       return;
+     }
+     const a=audit.scan;
+     tile.append(el('h3','连戏检查 · 计划 3 镜 / '+a.edges.length+' 处明显切点'),small('帧号从 0 起。切点是疑点；手部距离不能证明道具归属。'));
+     const tray=group('edgeButtons'),pair=group('');
+     function choose(e){
+       pair.replaceChildren(stillPair(r.reel,a,e.frame-1,e.frame,['切前','切后']));
+       for(const n of tray.children)n.classList.toggle('on',n.dataset.edge===String(e.frame));
+     }
+     for(const e of a.edges){
+       const b=button((e.planned?'计划':'镜内')+' · '+e.pts.toFixed(3)+'s',()=>choose(e),e.planned?'':'issue');
+       b.dataset.edge=String(e.frame);tray.append(b);
+     }
+     if(a.edges.length)choose(a.edges.find(e=>!e.planned)||a.edges[0]);
+     tile.append(tray,pair);
+     for(const note of audit.notes)tile.append(el('p',(note.shot?'镜 '+note.shot+' · ':'')+note.reason,'warn'));
+     const recommend=audit.proposal;
+     tile.append(sub(recommend.why));
+     if(recommend.safe){
+       const points=structuredClone(recommend.edits);
+       const fields=group('cols');
+       const preview=group(''),clock=small('');
+       const update=()=>{
+         preview.replaceChildren();
+         const length=points.reduce((total,p)=>total+p.out-p.in,0);
+         clock.textContent='候选时长 '+(length/30).toFixed(2)+' 秒。剪点为底片帧号，含入点、不含出点。';
+       };
+       points.forEach((v,i)=>{
+         fields.append(group('',el('b','镜 '+(i+1)),...['in','out'].map((key,k)=>field(k?'出点':'入点',v[key],value=>{
+           v[key]=value.trim()?Number(value):NaN;update();
+         }))));
+       });
+       update();
+       const lens=select('回应镜 · 固定景别',[{key:1,label:'原构图'},{key:1.12,label:'收紧 12%'},{key:1.26,label:'收紧 26%，优先面部'},{key:1.35,label:'收紧 35%'}],1,v=>{points[2].zoom=Number(v);update()});
+       tile.append(clock,fields,lens,small('下方接点对照为原始构图，固定裁切在导出时生效；必要时提前铺入对白原声。'),row(button('对照两个新接点',()=>{
+         if(points.some(o=>!Number.isInteger(o.in)||!Number.isInteger(o.out)||o.in<0||o.out>a.frames||o.out<=o.in))throw Error('检查入出点');
+         preview.replaceChildren(...[0,1].map(i=>stillPair(r.reel,a,points[i].out-1,points[i+1].in,['前镜尾','后镜首'])));
+       }),button('本地试剪并复检',async()=>{
+         await api('pipelineLabCut',{id:r.id,rev:data.rev,stamp:audit.stamp,ranges:points,confirm:true});
+         await fresh();jumpTile(r.id);
+       },'primary',data.busy)),preview);
+     }
+     for(const e of [...r.edits].reverse())tile.append(reviewCandidate(r,e));
+     tile.append(repairs(r));
+   }
    function labPage(tasks){
      const options=tasks.filter(t=>t.cast.length===2);
      if(!options.length){body.append(sub('首版三镜试拍需要同场两人和一件能交接的道具。请先在分镜审稿核对出场人。'));return}
@@ -198,16 +316,18 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        ...data.screenings.map((s,i)=>({key:s.digest,label:'第 '+(i+1)+' 版试映画面'}))];
      if(!sources.some(y=>y.key===labForm.src))labForm.src=sources[1]?.key||'plan';
      const quote=group(''),clear=()=>quote.replaceChildren();
-     const area=card(el('h2','一件事，三个连续镜头'),sub('5 秒固定双人建立 → 4 秒手部特写 → 6 秒接收者近景。沿用同一机位侧。动作镜读取上一镜尾帧，回应镜回用建立镜人物参考。'),
+     const area=card(el('h2','一件事，三个连续镜头'),sub('建立镜不松手，交接镜只转移一次，回应镜只见脸部。禁止镜内切换景别，生成后逐帧检查。'),phaseRail(),
        group('two',select('建立镜',options.map(y=>({key:y.id,label:'第 '+y.number+' 镜 · '+y.scene})),t.id,v=>{labForm={id:v};show('continuity')}),
-       select('传递方向',t.cast.map((v,i)=>({key:i,label:v+' → '+t.cast[1-i]})),labForm.sender||0,v=>{labForm.sender=Number(v);clear()})),
+       select('传递方向',t.cast.map((v,i)=>({key:i,label:v+' → '+t.cast[1-i]})),labForm.sender||0,v=>{labForm.sender=Number(v);delete labForm.sendHand;delete labForm.takeHand;show('continuity')})),
+       group('two',select('递方 · 本人用手',hands,labForm.sendHand||(labForm.sender?'左手':'右手'),v=>{labForm.sendHand=v;clear()}),
+         select('接方 · 本人用手',hands,labForm.takeHand||(labForm.sender?'右手':'左手'),v=>{labForm.takeHand=v;clear()})),
        group('two',select('参考来源',sources,labForm.src,v=>{labForm.src=v;show('continuity')}),
        field('参考时点 · 相对本镜起点 ms',labForm.at??350,v=>{labForm.at=v;clear()})),
        field('关键道具 · 只写一件',labForm.prop||'',v=>{labForm.prop=v;clear()}),
        field('描述一个动作、结果及回应动机',labForm.goal||'',v=>{labForm.goal=v;clear()},2),
        group('cols',...['text','image','video'].map((k,i)=>model(k,['textModelId','imageModelKey','videoModelKey'][i],clear))),
        button('预览三镜调用量',async()=>{
-         const a=await api('pipelineLabPreview',{shotId:t.id,source:labForm.src,sender:labForm.sender||0,atMs:Number(labForm.at??350),goal:labForm.goal,prop:labForm.prop,
+         const a=await api('pipelineLabPreview',{shotId:t.id,source:labForm.src,sender:labForm.sender||0,sendHand:labForm.sendHand,takeHand:labForm.takeHand,atMs:Number(labForm.at??350),goal:labForm.goal,prop:labForm.prop,
            textModelId:choice.textModelId,imageModelKey:choice.imageModelKey,videoModelKey:choice.videoModelKey});
          const display=row();
          const scr=data.screenings.find(z=>z.digest===labForm.src);
@@ -215,7 +335,7 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
          const src=t.frames.find(f=>'frame:'+f.id===labForm.src);
          if(src)display.append(image(src.url));
          quote.replaceChildren(card(el('b','一次试拍 · 最多 1 次文本、3 张首帧、3 段 720P 视频，合计 15 秒'),display,
-           sub(Object.values(a.models).join(' / ')),
+           phaseRail(a.lock),sub(Object.values(a.models).join(' / ')),
            sub('将发送本场的 '+a.fragmentCount+' 段原文依据、人物造型、场景指令和所选参考。只新增候选，不改原片，不自动重试。'),
            button('确认付费试拍',async()=>{
              if(!confirm('确认本次预算？本场会逐镜调用服务，首个失败即停，不会自动重试。'))return;
@@ -224,8 +344,11 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
        },'primary',data.busy),quote);
      body.append(area);
      for(const trial of [...(data.rehearsals||[])].reverse()){
-       const tile=card(el('b','镜 '+trial.number+' · '+trial.phase+' · 提交 '+trial.calls+'/7'),
+       const tile=card(el('b','镜 '+trial.number+' · '+trial.phase+' · 提交 '+trial.calls+'/'+(trial.retake?1+trial.retake.budget.images:7)),
          sub(trial.problem||trial.text||'等待编排结果'));
+       tile.dataset.labId=trial.id;
+       if(trial.lock)tile.append(phaseRail(trial.lock));
+       if(trial.retake)tile.append(small('只返工镜 '+trial.retake.shot+' · 保留母版，两个接点均需复核'));
        const list=group('cols');
        for(const r of trial.rows||[]){
          const v=group('',el('b',r.kind+' · '+r.seconds+'s'),sub(r.start+' → '+r.end));
@@ -234,8 +357,8 @@ article,details{border:1px solid var(--line);border-radius:13px;background:var(-
          list.append(v);
        }
        tile.append(list);
-       if(trial.reel)tile.append(player(trial.reel));
-       else if(trial.status==='ready')tile.append(button('本地连剪三镜',async()=>{await api('pipelineLabAssemble',{id:trial.id,confirm:true});await fresh();show('continuity')}));
+       if(trial.reel){tile.append(player(trial.reel));desk(trial,tile)}
+       else if(trial.status==='ready')tile.append(button('本地连剪三镜',async()=>{await api('pipelineLabAssemble',{id:trial.id,confirm:true});await api('pipelineLabInspect',{id:trial.id,confirm:true});await fresh();jumpTile(trial.id)}));
        else if(trial.status==='interrupted')tile.append(el('p','任务中断，请核对服务商回执，未自动补交。','warn'));
        body.append(tile);
      }

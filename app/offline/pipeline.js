@@ -198,7 +198,7 @@ function create(api,H){
       return cutDesk.endpoint(ctx,p,current(p,ep),ep,b);
     }
     if(act==='pipelineLabState')return lab.state(ctx,p,ep);
-    if(['pipelineLabPreview','pipelineLabStart','pipelineLabAssemble'].includes(act)){
+    if(['pipelineLabPreview','pipelineLabStart','pipelineLabAssemble','pipelineLabInspect','pipelineLabCut','pipelineLabReview','pipelineLabRedoPreview','pipelineLabRedo'].includes(act)){
       check(!occupied(p),'请等待本项目当前任务结束');
       return lab.endpoint(ctx,cfg,p,current(p,ep),ep,b,owner(p,ep));
     }
@@ -295,6 +295,13 @@ function create(api,H){
     throw Error('未知小说制作操作');
   }
   function chat(p,t){
+    if(p?.pipeline&&t.length<130&&/交接|多切|切点|重复松手|只返工|连戏验收/.test(t)){
+      const ep=scope().ep,r=p.pipeline.rehearsals?.filter(q=>q.ep===ep).at(-1),a=r?.audit;
+      const status=!r?'请先选同场两人和道具。':!a?'请先在三镜试拍里扫描原片。':
+        '计划 3 镜，检测到 '+a.scan.edges.length+' 个明显切点。'+(a.scan.extra.length?'多出的帧：'+a.scan.extra.join('、')+'。':'')+
+        '建议检查：'+(a.redo.join('、')||'两个接点')+'。';
+      return p.title+' · 第 '+ep+' 集。'+status+'到「连戏与校准 → 三镜试拍」先本地剪接并核对；没有提交付费返工。';
+    }
     if(p?.pipeline&&t.length<150&&/运镜|镜头乱|分镜乱|连戏|跳轴|镜头衔接|口型同步|三镜|试剪/.test(t)){
       const ep=scope().ep,v=current(p,ep);
       if(!v)return '先选择章节、编排并核对镜表，再用「连戏与校准」试拍一个连续场次。未调用模型。';
