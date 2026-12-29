@@ -5,7 +5,7 @@ const exec=require('node:util').promisify(require('node:child_process').execFile
 const {check,sha}=require('./motion-plan'),Transport=require('./motion-transport');
 const Lip=require('./dialogue-review'),Score=require('./dialogue-score'),Motion=require('./motion-review');
 const Media=require('./screening'),safe=require('./episode-plan').safe;
-const Actions=require('./handoff'),Cuts=require('./cut-inspector'),Seams=require('./seam-planner');
+const Guard=require('./cast-guard'),Actions=require('./handoff'),Cuts=require('./cut-inspector'),Seams=require('./seam-planner');
 const durations=[5,4,6],names=['建立关系','动作衔接','反应与对白'];
 const cap={text:1,images:3,videos:3,seconds:15,resolution:'720P'};
 async function still(file,seconds){
@@ -88,7 +88,7 @@ function create(api,H){
     reel:r.reel&&H.media(ctx,r.reel.url),policy:r.plan?.lock?.policy,parent:r.parent,retake:r.retake,audit:r.audit?.stamp&&r.reel&&r.audit.stamp===Seams.stamp(p,r)?r.audit:null,
     edits:(r.edits||[]).map(e=>({...e,url:H.media(ctx,e.url)})),lock:r.plan?.lock,text:r.plan?.why,line:r.plan?.line,rows:r.plan?.rows.map((s,i)=>({number:s.number,seconds:s.seconds,kind:s.kind,from:s.from,start:s.start,end:s.end,lens:s.lens,
       frame:r.frames[i]&&H.media(ctx,r.frames[i].url),video:r.videos[i]&&H.media(ctx,r.videos[i].url),
-      low:r.videos[i]?.lowPct,jumps:r.videos[i]?.jumps,cuts:r.videos[i]?.cuts,risks:r.videos[i]?.alerts})),calls:r.calls.length,problem:r.problem}));
+      guard:r.videos[i]?.integrity?.issues||r.frames[i]?.pinCheck?.reasons,low:r.videos[i]?.lowPct,jumps:r.videos[i]?.jumps,cuts:r.videos[i]?.cuts,risks:r.videos[i]?.alerts})),calls:r.calls.length,problem:r.problem}));
   function save(ctx,p){p.pipeline.rev++;p.updatedAt=Date.now();ctx.db.save(true)}
   async function pre(ctx,p,ep,v,b,cfg){
     let source=p.pipeline.screenings?.find(x=>x.ep===ep&&x.digest===b.source);
@@ -220,6 +220,14 @@ function create(api,H){
           frame={...api.saveMedia(ctx,buffer,result.mime,'scene-proof'),outputHash,referenceHash:ref?sha(ref.buffer):null};
           r.frames[i]=frame;save(ctx,p);
         }
+        if(i!==1){
+          const ref0=Media.media(ctx,api,r.frames[0].url,r.frames[0].outputHash);
+          frame.pinCheck=await Guard.compare(ref0,Media.media(ctx,api,frame.url,frame.outputHash),
+            i===0?2:1,{still:true,referenceCount:2,order:i===0?[0,1]:[d.receiver]});
+          if(frame.pinCheck.status!=='screened'){
+            r.status='hold';r.problem='镜 '+(i+1)+' 角色锚点不符，未提交本镜视频。';return;
+          }
+        }
         const vp=videoPlan(d,plan,i,video,frame);vp.prompt+=repair;
         const refs=[{buffer,mime:frame.mime}];
         Transport.build(video,vp,refs);
@@ -232,12 +240,14 @@ function create(api,H){
         const q=await Motion.inspect(file,api.mediaFileFromUrl(ctx,frame.url),null,vp);
         const lip=vp.speech?await Lip.inspect(file,vp.speech):null;
         check(q.samples>0&&Math.abs(q.seconds-row.seconds)<.2&&q.height>q.width&&(!vp.speech||q.hasAudio),'视频解码、比例或音轨不合格');
-        const cuts=await Cuts.scan(file,[]);
-        r.videos[i]={...movie,outputHash:hash,firstFrame:frame.outputHash,seconds:q.seconds,lowPct:q.lowPct,jumps:q.jumps.length,cuts:cuts.edges,
+        const raw=await Guard.inspect(file,api.mediaFileFromUrl(ctx,frame.url),i===0?2:i===2?1:0,{locked:true});
+        const cuts=raw.scan;
+        r.videos[i]={...movie,integrity:raw,outputHash:hash,firstFrame:frame.outputHash,seconds:q.seconds,lowPct:q.lowPct,jumps:q.jumps.length,cuts:cuts.edges,
           alerts:lip?(lip.flags?.length||0)+lip.lines.reduce((a,l)=>a+l.risks.length,0):0,lip};save(ctx,p);
+        if((raw.stop||raw.look&&raw.look.status!=='screened')&&!r.retake&&i<2){r.status='hold';r.problem='镜 '+(i+1)+' 未通过原片连续性检查，已停止后续计费。';return}
       }
       check(r.videos.length===3&&r.videos.every(v=>v?.outputHash),'缺少镜头');
-      r.status='ready';r.phase=r.videos.some(x=>x.cuts?.length)?'镜内突变，需剪接':'待连戏复核';
+      r.status='ready';r.phase=r.videos.some(x=>x.cuts?.length||x.integrity?.stop)?'原片异常 · 只供对照':'待连戏复核';
     }catch(e){
       r.status='hold';r.problem='未完成：'+r.phase+'。请核对已提交记录。未自动重试或更换服务。';
     }finally{active.delete(p.id);save(ctx,p)}
@@ -252,8 +262,18 @@ function create(api,H){
       check(!active.has(p.id),'正在处理其他镜头');active.add(p.id);
       try{
         if(b.action==='pipelineLabInspect'){
-          if(r.audit?.stamp===initial)return r.audit;
+          if(r.audit?.stamp===initial&&r.audit.continuity?.version===Guard.version)return r.audit;
           const audit=await Seams.inspect(file,r,p);
+          const actor=r.setup?.receiver;
+          if([0,1].includes(actor)&&r.frames?.[0]){
+            const ref=Media.media(ctx,api,r.frames[0].url,r.frames[0].outputHash);
+            const [a,b]=r.plan.rows;
+            try{
+              const g=await Guard.sequence(ref,file,[{startMs:0,slots:[0,1]},
+                {startMs:a.seconds*1000,slots:[]},{startMs:(a.seconds+b.seconds)*1000,slots:[actor]}]);
+              audit.continuity={version:g.version,stop:g.stop||g.spans.some(x=>x.status==='review'),spans:g.spans};
+            }catch{audit.continuity={stop:true,spans:[]}}
+          }else audit.continuity={stop:true,spans:[]};
           check(source()===file&&Seams.stamp(p,r)===initial,'原片有变化，请刷新');
           const prior=r.audit;r.audit=audit;
           try{save(ctx,p)}catch(e){r.audit=prior;throw e}
@@ -261,6 +281,9 @@ function create(api,H){
         }
         check(b.stamp===initial&&r.audit?.stamp===initial&&b.rev===p.pipeline.rev,'检测或选用版本已变化');
         if(b.action==='pipelineLabReview'){
+          check(r.audit.continuity?.version===Guard.version&&!r.audit.continuity.stop&&
+            !r.audit.scan.extra?.length&&!r.videos.some(v=>v?.integrity?.stop||v?.cuts?.length),
+            '原片外观或切点未通过，不能用剪辑版本替代验收');
           const row=r.edits?.find(e=>e.digest===b.digest&&e.base===initial);
           check(row,'未找到试剪候选');
           Media.media(ctx,api,row.url,row.outputHash);

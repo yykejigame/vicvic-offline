@@ -1,6 +1,7 @@
 'use strict';
 const {sha,check}=require('./motion-plan');
-const POLICY='dialogue-review-v15';
+const Integrity=require('./cast-guard');
+const POLICY='dialogue-review-v18';
 function inspect(j,s){
   const q=j?.quality,lip=j?.lip,line=lip?.lines?.[0],cue=s.beat,answers=j?.plan?.speech?.lines;
   const errors=[],warnings=[],actions=[];
@@ -24,8 +25,12 @@ function inspect(j,s){
     if(warnings.some(x=>/误开口/.test(x)))actions.push('可能由其他演员误开口');
     if(warnings.some(x=>/未检测到有效音轨|对白窗口疑似静音/.test(x)))actions.push('核实对白是否缺失');
   }else if(answers?.length)errors.push('计划无对白，候选含对白');
+  if(j?.integrity||j?.requiresGuard||j?.plan.people?.length){
+    if(!Integrity.accepts(j))actions.push(...(j.integrity?.issues?.length?j.integrity.issues:['尚未完成角色及单镜连续性复检']));
+    else warnings.push(...(j.integrity.issues||[]));
+  }
   const level=errors.length?'blocked':actions.length?'retake':warnings.length?'listen':spoken?'check':'visual';
-  const token=sha([POLICY,s.id,s.episode,s.durationSec,cue,j?.id,j?.outputHash,j?.plan,q,lip]);
+  const token=sha([POLICY,s.id,s.episode,s.durationSec,cue,j?.id,j?.outputHash,j?.plan,q,lip,j?.integrity?.token]);
   const receipt=j?.performanceReview;
   const signed=!!(receipt&&receipt.token===token&&receipt.policy===POLICY&&receipt.listened===true&&receipt.visual===true);
   const reasons=[...new Set([...errors,...actions,...warnings])];

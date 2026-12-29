@@ -6,6 +6,7 @@ const {sha,check,compose,camera,mood}=require('./motion-plan');
 const processing=new Set(['submitting','waiting','downloading','checking']);
 const title={submitting:'正在提交',waiting:'模型生成中',downloading:'下载视频',checking:'本机逐段检查',ready:'视频候选',hold:'等待核实',failed:'生成失败'};
 const key=s=>JSON.stringify([Number(s.episode||1),s.id]);
+const Guard=require('./cast-guard');
 const Score=require('./dialogue-score'),Lip=require('./dialogue-review');
 function create(api,helpers={}){
   const speechStudio=require('./dialogue-studio').create(api);
@@ -24,7 +25,7 @@ function create(api,helpers={}){
     return {id:j.id,state:status,label:local&&status==='submitting'?'本机口型预演中':title[status],created:j.created,plan:j.plan,progressAt:j.updated,
       note:interrupted?(local?'本机处理被中断，原片保留。':'任务中断。仅查询已受理的原任务，不会重新提交。'):j.note,
       canResume:status==='hold'&&!!remote,quality:j.quality,url:toUI(ctx,j.url),outputHash:j.outputHash,
-      selected:!!j.selected,stale:!!j.stale,drive:j.drive,lip:j.lip};
+      selected:!!j.selected,stale:!!j.stale,drive:j.drive,lip:j.lip,integrity:j.integrity};
   };
   function inventory(p,ep){
     const list=[],lib=p.direction||{};
@@ -131,6 +132,15 @@ function create(api,helpers={}){
     const stage=s=>{job.state=s;persist()};
     live.add(job.id);
     try{
+      if(job.requiresGuard&&!existing&&plan.people?.length&&(plan.mode==='pair'||plan.speech)){
+        const opening=assets[0].file,closing=plan.mode==='pair'?assets[1].file:opening;
+        const count=plan.people.length;
+        job.pins=await Guard.compare(opening,closing,count,{still:true});
+        if(job.pins.stop){
+          job.note='首帧人数或首尾外观不匹配，未提交视频。'+job.pins.reasons.join('；');
+          stage('failed');return;
+        }
+      }
       const rendered=plan.speech?.mode==='local'?await speechStudio.perform(ctx,p,job.episode,prepared):null;
       if(rendered)job.drive=rendered.stats;
       const buffer=rendered?rendered.buffer:await Transport.run({profile:setting,plan,refs:assets,existing,
@@ -141,6 +151,10 @@ function create(api,helpers={}){
       stage('checking');
       job.quality=await Quality.inspect(api.mediaFileFromUrl(ctx,media.url),assets[0].file,assets[1]?.file,plan);
       if(plan.speech)job.lip=await Lip.inspect(api.mediaFileFromUrl(ctx,media.url),plan.speech);
+      if(job.requiresGuard){
+        try{job.integrity=await Guard.verify(api.mediaFileFromUrl(ctx,media.url),assets[0].file,job)}
+        catch{job.integrity={stop:true,issues:['角色与切点检查未完成，请本机复检']}}
+      }
       const current=inventory(p,job.episode);
       job.stale=plan.refs.some(ref=>{
         const item=current.find(t=>t.id===ref.id);
@@ -200,9 +214,25 @@ function create(api,helpers={}){
       void perform(ctx,p,j,{setting:current.setting,plan:j.plan,assets},id);
       return state(ctx,j);
     }
+    if(b.action==='motionIntegrity'){
+      const j=history.find(x=>x.id===b.jobId);
+      check(j?.state==='ready'&&!j.stale&&p.pipeline?.episodes?.[ep],'请先选择本集有效视频');
+      const src=inventory(p,ep).find(x=>x.id===j.plan.refs[0].id&&x.shotId===j.plan.refs[0].shotId);
+      check(src,'请核对原首帧');
+      const ref=read(ctx,src),file=api.mediaFileFromUrl(ctx,j.url);
+      check(ref.hash===j.plan.refs[0].hash&&file&&fs.existsSync(file)&&sha(fs.readFileSync(file))===j.outputHash,'素材已变化');
+      const tag=Guard.binding(j);live.add(j.id);
+      return Guard.verify(file,ref.file,j).then(result=>{
+        check(Guard.binding(j)===tag&&result.source===tag&&read(ctx,src).hash===ref.hash&&sha(fs.readFileSync(file))===j.outputHash,'复检时素材已改变');
+        const prev=j.integrity;j.integrity=result;
+        try{ctx.db.save(true)}catch(e){j.integrity=prev;throw e}
+        return state(ctx,j);
+      }).finally(()=>live.delete(j.id));
+    }
     if(b.action==='motionSelect'){
       const j=history.find(x=>x.id===b.jobId);
       check(j?.state==='ready'&&!j.stale&&b.reviewed===true,'请逐段核对可播放的候选');
+      if(j.requiresGuard||j.integrity)check(Guard.accepts(j),'角色或镜内切点复核未通过，不能选用');
       if(j.plan.speech)check(b.speechReviewed===true&&j.quality?.hasAudio!==false&&j.lip?.hasAudio!==false,'请核对说话人、嘴形、音色和音轨后再选用');
       const script=p.pipeline?.episodes?.[ep]&&p.shots.find(s=>s.episode===ep&&s.id===j.plan.refs[0].shotId);
       if(script?.beat){
@@ -235,7 +265,7 @@ function create(api,helpers={}){
     if(out.plan.speech)check(b.confirmAudio===true,'请核对对白模式和传输素材');
     if(!local)check(!history.some(j=>state(ctx,j).state==='hold'&&j.plan.speech?.mode!=='local'),'存在待核实任务，禁止重复提交');
     check(!history.some(j=>j.digest===t.digest&&j.state==='ready')||b.newTake===true,'相同方案已有视频，请优先查看');
-    const job={id:randomUUID(),state:'submitting',created:Date.now(),episode:ep,plan:out.plan,
+    const job={id:randomUUID(),requiresGuard:!!p.pipeline?.episodes?.[ep],state:'submitting',created:Date.now(),episode:ep,plan:out.plan,
       fingerprint:out.fingerprint,digest:out.digest,note:local?'仅在本机处理，不发送干声。':'仅提交一次，不自动重试'};
     (p.motionStudio??={jobs:[]}).jobs.push(job);
     // The attempt is durable BEFORE the only network submission.

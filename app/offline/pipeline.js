@@ -13,8 +13,9 @@ function create(api,H){
   const owner=(p,ep)=>sha([Scope.boot,scope().w,scope().active?.epoch,p.id,ep]);
   const text=p=>Book.source(p,null).text;
   const media=(ctx,v)=>v?ctx.baseUrl+new URL(v).pathname:'';
-  const occupied=p=>p.generating||live.has(p.id)||lab.busy(p)||H.busy(p)||[p.studio?.plan,p.studio?.book].some(x=>['running','cancelling'].includes(x?.state));
+  const occupied=p=>p.generating||live.has(p.id)||lab.busy(p)||master.active(p)||H.busy(p)||[p.studio?.plan,p.studio?.book].some(x=>['running','cancelling'].includes(x?.state));
   const lab=require('./scene-lab').create(api,{...H,media,models,occupied});
+  const master=require('./master-take').create(api,{...H,media,models,occupied});
   const cutDesk=require('./local-conform').create(api,{progress,live,save:(ctx,p)=>save(ctx,p)});
   function models(ctx,cfg,p,b){
     const options=api.getDramaModelOptions(cfg),prefs=api.getDramaPrefs(ctx.db,cfg);
@@ -87,7 +88,7 @@ function create(api,H){
           const state=H.motion.state(ctx,j);
           const blocked=production.review(j,s);
           return {id:j.id,state:state.state,selected:state.selected,url:state.url,quality:state.quality,lip:state.lip,note:state.note,blocked,
-            gate:QA.inspect(j,s),coverage:j.plan.speech?.cast?.length||j.plan.people?.length,
+            gate:QA.inspect(j,s),integrity:j.integrity,coverage:j.plan.speech?.cast?.length||j.plan.people?.length,
             cue:j.plan.speech?.lines?.map(l=>({start:l.on,end:l.off,measured:!!l.take}))||[]};
         });
         const speaker=Perform.speaker(episode,s.beat);
@@ -98,6 +99,7 @@ function create(api,H){
       });
       result.qa=QA.summary(result.tasks);
       result.rehearsals=lab.state(ctx,p,ep);
+      result.masters=master.state(ctx,p,ep);
       result.screening=progress.get(p.id)||null;
       result.audit=cutDesk.fetchAudit(p,ep);
       result.edits=(lib.edits||[]).filter(x=>x.ep===ep).map(x=>({...x,url:media(ctx,x.url)}));
@@ -197,6 +199,7 @@ function create(api,H){
       check(!occupied(p),'请等待本项目当前任务结束');
       return cutDesk.endpoint(ctx,p,current(p,ep),ep,b);
     }
+    if(act?.startsWith('pipelineMaster'))return master.endpoint(ctx,cfg,p,current(p,ep),ep,b,owner(p,ep));
     if(act==='pipelineLabState')return lab.state(ctx,p,ep);
     if(['pipelineLabPreview','pipelineLabStart','pipelineLabAssemble','pipelineLabInspect','pipelineLabCut','pipelineLabReview','pipelineLabRedoPreview','pipelineLabRedo'].includes(act)){
       check(!occupied(p),'请等待本项目当前任务结束');
@@ -295,6 +298,11 @@ function create(api,H){
     throw Error('未知小说制作操作');
   }
   function chat(p,t){
+    if(p?.pipeline&&t.length<130&&/身份漂移|突然换人|暗切|擅自切镜|母镜|同源三镜|药盒交接|连续拍摄/.test(t)){
+      const ep=scope().ep||1,r=p.pipeline.masters?.filter(x=>x.episode===ep).at(-1);
+      return p.title+' · 第 '+ep+' 集。'+(r?'母镜：'+(r.reason||r.status)+'。'+(r.scan?'原片额外切点 '+r.scan.scan.extra.length+' 处。':''):'请先锁定同场两个人物和一件道具。')+
+        '可在「05 连戏与校准 → 同源三镜」查看首尾锚点、检查原片和本地分景。未提交付费任务。';
+    }
     if(p?.pipeline&&t.length<130&&/交接|多切|切点|重复松手|只返工|连戏验收/.test(t)){
       const ep=scope().ep,r=p.pipeline.rehearsals?.filter(q=>q.ep===ep).at(-1),a=r?.audit;
       const status=!r?'请先选同场两人和道具。':!a?'请先在三镜试拍里扫描原片。':
@@ -346,6 +354,6 @@ function create(api,H){
     const progress=v?'第 '+v.ep+' 集已编排 '+v.count+' 镜 / '+v.total+' 秒。':p.pipeline?.draft?'有待核对的分镜草稿。':'';
     return '《'+p.title+'》· '+ch.filter(x=>!x.front).length+' 个正文单元。'+progress+'请打开短剧上方「小说流水线」'+(p.pipeline?'选章，预览 5 秒钩子和 3/5 分钟节奏。':'建立独立制作版。')+'本次没有发起生成。';
   }
-  return {endpoint,chat,busy:p=>live.has(p?.id)||lab.busy(p)};
+  return {endpoint,chat,busy:p=>live.has(p?.id)||lab.busy(p)||master.active(p)};
 }
 module.exports={create};
